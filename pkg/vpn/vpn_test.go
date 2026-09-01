@@ -104,12 +104,12 @@ func setupTestNode(
 				localVIP = virtualIP
 				localSubs = advertiseSubnets
 			}
-			
+
 			for _, rAddr := range relayAddrs {
 				if p2pAddr, err := multiaddr.NewMultiaddr(rAddr); err == nil {
 					if info, err := peer.AddrInfoFromP2pAddr(p2pAddr); err == nil {
 						if info.ID == remotePeer {
-							
+
 							break
 						}
 					}
