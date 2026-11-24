@@ -2,57 +2,59 @@ package api
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/kevinpthorne/p2p-vpn/pkg/pki"
 )
 
-func writeSignatureFile(identityPath, sigPEM string) (string, error) {
+func (s *Server) writeSignatureFile(identityPath, signature string) (string, error) {
+	if err := pki.ValidateNodeSignature([]byte(signature)); err != nil {
+		return "", err
+	}
+	identityPath, err := s.resolveKeyPath(identityPath, "identity-endpoint.key")
+	if err != nil {
+		return "", err
+	}
 	pid, err := getPeerIDFromKey(identityPath)
 	if err != nil {
 		return "", err
 	}
-
-	home, err := os.UserHomeDir()
+	path, err := s.resolveDataPath(filepath.Join("signatures", pid+".sig"))
 	if err != nil {
 		return "", err
 	}
-	dir := filepath.Join(home, ".config", "p2p-vpn", "signatures")
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	if err := atomicPrivateWrite(path, []byte(strings.TrimSpace(signature))); err != nil {
 		return "", err
 	}
-
-	filePath := filepath.Join(dir, fmt.Sprintf("%s.sig", pid))
-	err = os.WriteFile(filePath, []byte(strings.TrimSpace(sigPEM)), 0644)
-	if err != nil {
-		return "", err
-	}
-	return filePath, nil
+	return path, nil
 }
 
-func handleSignatureInstall(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleSignatureInstall(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-
 	var req struct {
 		IdentityPath string `json:"identity_path"`
 		Signature    string `json:"signature"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := decodeProfileJSON(r, &req); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-
-	path, err := writeSignatureFile(req.IdentityPath, req.Signature)
+	if err := pki.ValidateNodeSignature([]byte(req.Signature)); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	s.transitionMu.Lock()
+	defer s.transitionMu.Unlock()
+	path, err := s.writeSignatureFile(req.IdentityPath, req.Signature)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{"sig_path": path})
 }

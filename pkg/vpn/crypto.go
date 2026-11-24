@@ -33,7 +33,7 @@ func InitCipher(key []byte) error {
 	return nil
 }
 
-func writeFrame(w io.Writer, payload []byte, key []byte) error {
+func writeFrame(w io.Writer, payload []byte, key []byte, txBytes *uint64) error {
 	var nonce, ciphertext []byte
 	if dataAEAD != nil {
 		seq := atomic.AddUint64(&nonceSeq, 1)
@@ -60,11 +60,13 @@ func writeFrame(w io.Writer, payload []byte, key []byte) error {
 	if _, err := w.Write(ciphertext); err != nil {
 		return err
 	}
-	atomic.AddUint64(&TotalTxBytes, uint64(len(payload)))
+	if txBytes != nil {
+		atomic.AddUint64(txBytes, uint64(len(payload)))
+	}
 	return nil
 }
 
-func ReadFrame(r io.Reader, key []byte) ([]byte, error) {
+func ReadFrame(r io.Reader, key []byte, rxBytes *uint64) ([]byte, error) {
 	lenBuf := make([]byte, 2)
 	if _, err := io.ReadFull(r, lenBuf); err != nil {
 		return nil, err
@@ -96,7 +98,9 @@ func ReadFrame(r io.Reader, key []byte) ([]byte, error) {
 	}
 
 	if err == nil {
-		atomic.AddUint64(&TotalRxBytes, uint64(len(payload)))
+		if rxBytes != nil {
+			atomic.AddUint64(rxBytes, uint64(len(payload)))
+		}
 	}
 	return payload, err
 }

@@ -1,0 +1,11 @@
+#!/bin/sh
+# Polkit may authorize only this root-owned fixed-command helper, never a shell,
+# arbitrary daemon path, unit name, or additional systemctl arguments.
+set -eu
+[ "$(/usr/bin/id -u)" -eq 0 ] || { echo 'Administrator authorization is required.' >&2; exit 1; }
+[ "$#" -eq 1 ] || { echo 'Usage: p2p-vpn-client-control start|stop' >&2; exit 2; }
+case "$1" in
+    start) exec /usr/bin/systemctl start p2p-vpn-client.service ;;
+    stop) exec /usr/bin/systemctl stop p2p-vpn-client.service ;;
+    *) echo 'Only the fixed service start and stop operations are allowed.' >&2; exit 2 ;;
+esac

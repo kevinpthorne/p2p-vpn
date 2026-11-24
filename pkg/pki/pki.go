@@ -1,6 +1,7 @@
 package pki
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/pem"
@@ -59,6 +60,45 @@ func DecodeSignaturePEM(pemBytes []byte) ([]byte, error) {
 	return block.Bytes, nil
 }
 
+// ValidateNodeSignature accepts complete ML-DSA-87 signature PEM bundles or
+// legacy raw-hex signatures. It deliberately does not use DecodeSignaturePEM's
+// permissive decoding fallback as validation.
+func ValidateNodeSignature(content []byte) error {
+	rest := bytes.TrimSpace(content)
+	if !bytes.HasPrefix(rest, []byte("-----BEGIN ")) {
+		if len(rest) != 2*mldsa87.SignatureSize {
+			return fmt.Errorf("ML-DSA-87 hex signature must contain %d characters, got %d", 2*mldsa87.SignatureSize, len(rest))
+		}
+		var raw [mldsa87.SignatureSize]byte
+		if _, err := hex.Decode(raw[:], rest); err != nil {
+			return fmt.Errorf("invalid signature hex: %w", err)
+		}
+		return nil
+	}
+	count := 0
+	for len(rest) > 0 {
+		if !bytes.HasPrefix(rest, []byte("-----BEGIN ")) {
+			return fmt.Errorf("invalid signature PEM content")
+		}
+		block, remaining := pem.Decode(rest)
+		if block == nil {
+			return fmt.Errorf("invalid signature PEM block")
+		}
+		if block.Type != "ML-DSA-87 SIGNATURE" && block.Type != "ML-DSA-87 ROUTING SIGNATURE" {
+			return fmt.Errorf("unsupported signature PEM type %q", block.Type)
+		}
+		if len(block.Bytes) != mldsa87.SignatureSize {
+			return fmt.Errorf("ML-DSA-87 signature must contain %d bytes, got %d", mldsa87.SignatureSize, len(block.Bytes))
+		}
+		count++
+		rest = bytes.TrimSpace(remaining)
+	}
+	if count == 0 {
+		return fmt.Errorf("node signature is empty")
+	}
+	return nil
+}
+
 // GenerateDualSignatures generates both a base signature and routing signature.
 func GenerateDualSignatures(sk *mldsa87.PrivateKey, targetPeerID peer.ID, virtualIP string) ([]byte, error) {
 	ctxBytes := []byte("p2p-vpn-auth")
@@ -101,15 +141,18 @@ func ReadPublicKeyBytes(path string) (*mldsa87.PublicKey, error) {
 	if err != nil {
 		return nil, err
 	}
-	
-	// Try to decode as PEM first
-	block, _ := pem.Decode(keyBytes)
+	return ParsePublicKeyPEM(keyBytes)
+}
+
+// ParsePublicKeyPEM decodes a PEM or raw ML-DSA-87 public key without disk access.
+func ParsePublicKeyPEM(pemOrRaw []byte) (*mldsa87.PublicKey, error) {
+	block, _ := pem.Decode(pemOrRaw)
 	var rawKey []byte
 	if block != nil {
 		rawKey = block.Bytes
 	} else {
 		// Fallback to assuming it's raw binary
-		rawKey = keyBytes
+		rawKey = pemOrRaw
 	}
 
 	pubKey := new(mldsa87.PublicKey)

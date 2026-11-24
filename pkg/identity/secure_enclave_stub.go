@@ -1,4 +1,4 @@
-//go:build !darwin
+//go:build !darwin || ios || !cgo
 
 package identity
 
@@ -15,5 +15,5 @@ func NewSecureEnclaveProvider() *SecureEnclaveProvider {
 }
 
 func (p *SecureEnclaveProvider) GetIdentity() (libp2pcrypto.PrivKey, error) {
-	return nil, errors.New("Secure Enclave is not supported on this operating system")
+	return nil, errors.New("Secure Enclave identity requires desktop macOS with cgo; native mobile identities must use the file provider")
 }

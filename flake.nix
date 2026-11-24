@@ -19,13 +19,43 @@
 
         version = "1.1.0";
 
+        # Only Go sources, embedded dashboard assets, and local module replacements
+        # belong in the daemon source closure. Native SDKs/builds and private local
+        # files must not enter the Nix store or invalidate the Go dependency cache.
+        goSource = pkgs.lib.cleanSourceWith {
+          src = ./.;
+          filter = path: type:
+            let
+              relative = pkgs.lib.removePrefix "${toString ./.}/" (toString path);
+              roots = [
+                "cmd" "pkg" "gui"
+                "third_party/anet"
+                "third_party/pion-transport-v2"
+                "third_party/pion-transport-v3"
+                "third_party/pion-mdns-v2"
+              ];
+            in
+            builtins.elem relative [ "go.mod" "go.sum" "third_party" ]
+            || builtins.any (root:
+              relative == root || pkgs.lib.hasPrefix "${root}/" relative
+            ) roots;
+        };
+
+        # Attribute availability and platform support differ between nixpkgs hosts.
+        availableTools = names:
+          builtins.filter (package:
+            pkgs.lib.meta.availableOn pkgs.stdenv.hostPlatform package
+            && !(package.meta.broken or false)
+          ) (map (name: builtins.getAttr name pkgs)
+            (builtins.filter (name: builtins.hasAttr name pkgs) names));
+
         # Define native package (for devShell and default binary of the host platform)
         p2p-vpn-native = (pkgs.buildGoModule.override { go = pkgs.go_1_25; }) {
           pname = "p2p-vpn";
           version = version;
-          src = ./.;
+          src = goSource;
           subPackages = [ "cmd/p2p-vpn" ];
-          vendorHash = "sha256-U0DipYXziRVWCgatnPA8sRaih4sb/TtJbaf+OzYuGIM=";
+          vendorHash = "sha256-GSK1aCmj6jX7T//mubZV6A57JdnfCje41XK+a2Sfuwk=";
           ldflags = [
             "-s"
             "-w"
@@ -128,9 +158,9 @@
         p2p-vpn-windows = (pkgs.buildGoModule.override { go = pkgs.go_1_25; }) {
           pname = "p2p-vpn-windows";
           version = version;
-          src = ./.;
+          src = goSource;
           subPackages = [ "cmd/p2p-vpn" ];
-          vendorHash = "sha256-U0DipYXziRVWCgatnPA8sRaih4sb/TtJbaf+OzYuGIM=";
+          vendorHash = "sha256-GSK1aCmj6jX7T//mubZV6A57JdnfCje41XK+a2Sfuwk=";
           ldflags = [
             "-s"
             "-w"
@@ -161,9 +191,21 @@
 
         devShells.default = pkgs.mkShell {
           buildInputs = [
-            pkgs.go
-            pkgs.iproute2
-          ];
+            pkgs.go_1_25
+          ] ++ availableTools [
+            "flutter"
+            "dart"
+            "jdk17"
+            "android-tools"
+            "pkg-config"
+            "cmake"
+            "ninja"
+          ] ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux (availableTools [
+            "iproute2"
+            "gtk3"
+            "wpewebkit"
+            "libwpe"
+          ]);
         };
       }
     )

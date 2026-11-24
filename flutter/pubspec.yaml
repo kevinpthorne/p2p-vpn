@@ -1,0 +1,46 @@
+name: p2p_vpn_client
+description: Cross-platform native client for the p2p-vpn mesh.
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.10.0 <4.0.0'
+  flutter: '>=3.50.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.11.1
+  flutter_inappwebview: 6.1.5
+  webview_flutter: 4.14.1
+  webview_flutter_linux: 0.1.0-dev.2
+  path_provider: ^2.1.4
+  # JNI 1.2.0 rejects class descriptors emitted by path_provider_android.
+  jni: ^1.2.1
+  file_picker: ^8.1.2
+  share_plus: ^10.0.2
+  tray_manager: ^0.2.3
+  window_manager: ^0.4.2
+  flutter_local_notifications: ^21.0.0
+  http: ^1.2.2
+
+# Preserve pinned plugins with narrowly scoped native build compatibility fixes.
+dependency_overrides:
+  webview_flutter_linux:
+    path: ../third_party/webview_flutter_linux-0.1.0-dev.2
+  flutter_inappwebview_android:
+    path: ../third_party/flutter_inappwebview_android-1.1.3
+  irondash_engine_context:
+    path: ../third_party/irondash_engine_context-0.5.5
+  file_picker:
+    path: ../third_party/file_picker-8.3.7
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/

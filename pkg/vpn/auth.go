@@ -20,7 +20,7 @@ func StartCAAuthKicker(ctx context.Context, h host.Host, routingTable *RoutingTa
 	if caPubKey == nil {
 		return // PKI not enforced, no kicker needed
 	}
-	go func() {
+	routingTable.startWorker(func() {
 		// Wait up to 5 seconds for the handshake to finish
 		select {
 		case <-ctx.Done():
@@ -33,5 +33,5 @@ func StartCAAuthKicker(ctx context.Context, h host.Host, routingTable *RoutingTa
 			log.Printf("⚠️ Peer %s failed to authenticate via CA signature within 5 seconds. Disconnecting...", remotePeer)
 			h.Network().ClosePeer(remotePeer)
 		}
-	}()
+	})
 }

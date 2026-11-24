@@ -86,30 +86,15 @@ func HandleIncomingHandshake(ctx context.Context, h host.Host, s network.Stream,
 
 	log.Printf("📝 Handshake: Peer %s reports Virtual IP: %s, Subnets: %v", remotePeer, msg.VirtualIP, msg.Subnets)
 
-	// Register peer and configure routes if virtual IP is set
+	// Registration owns global route reconciliation for endpoints and relays.
 	if msg.VirtualIP != "" && isIPAuthenticated {
-		newSubnets, oldSubnets := routingTable.RegisterPeer(remotePeer, msg.VirtualIP, msg.Subnets)
-		if tunIfce != nil {
-			newSet := make(map[string]bool)
-			for _, s := range newSubnets {
-				newSet[s] = true
-			}
-			for _, s := range oldSubnets {
-				if !newSet[s] {
-					log.Printf("🗑️ Removing obsolete route for peer %s: %s", remotePeer, s)
-					tunIfce.DeleteRoute(s)
-				}
-			}
-			for _, s := range newSubnets {
-				log.Printf("➕ Adding route for peer %s: %s", remotePeer, s)
-				if err := tunIfce.AddRoute(s); err != nil {
-					log.Printf("⚠️ Failed to configure route %s: %v", s, err)
-				}
-			}
+		if err := routingTable.RegisterPeer(remotePeer, msg.VirtualIP, msg.Subnets, tunIfce); err != nil {
+			log.Printf("Failed to reconcile routes for peer %s: %v", remotePeer, err)
 		}
 	} else {
-		// Register relay too
-		routingTable.RegisterPeer(remotePeer, "", nil)
+		if err := routingTable.RegisterPeer(remotePeer, "", nil, tunIfce); err != nil {
+			log.Printf("Failed to register relay peer %s: %v", remotePeer, err)
+		}
 	}
 
 	// Step 3: Write our HandshakeMessage
@@ -239,30 +224,14 @@ func PushHandshake(ctx context.Context, h host.Host, pid peer.ID, localMode stri
 
 	log.Printf("📝 Handshake response: Peer %s reports Virtual IP: %s, Subnets: %v", pid, respMsg.VirtualIP, respMsg.Subnets)
 
-	// 3. Register peer and add routes
 	if respMsg.VirtualIP != "" && isIPAuthenticated {
-		newSubnets, oldSubnets := routingTable.RegisterPeer(pid, respMsg.VirtualIP, respMsg.Subnets)
-		if tunIfce != nil {
-			newSet := make(map[string]bool)
-			for _, s := range newSubnets {
-				newSet[s] = true
-			}
-			for _, s := range oldSubnets {
-				if !newSet[s] {
-					log.Printf("🗑️ Removing obsolete route for peer %s: %s", pid, s)
-					tunIfce.DeleteRoute(s)
-				}
-			}
-			for _, s := range newSubnets {
-				log.Printf("➕ Adding route for peer %s: %s", pid, s)
-				if err := tunIfce.AddRoute(s); err != nil {
-					log.Printf("⚠️ Failed to configure route %s: %v", s, err)
-				}
-			}
+		if err := routingTable.RegisterPeer(pid, respMsg.VirtualIP, respMsg.Subnets, tunIfce); err != nil {
+			log.Printf("Failed to reconcile routes for peer %s: %v", pid, err)
 		}
 	} else {
-		// Register relay too
-		routingTable.RegisterPeer(pid, "", nil)
+		if err := routingTable.RegisterPeer(pid, "", nil, tunIfce); err != nil {
+			log.Printf("Failed to register relay peer %s: %v", pid, err)
+		}
 	}
 	log.Printf("✅ Handshake successfully completed with %s", pid)
 }

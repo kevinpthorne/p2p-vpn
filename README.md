@@ -19,6 +19,55 @@ It is designed to connect distinct sites, such as Kubernetes clusters, using a d
 
 ---
 
+## Local dashboard and portable profiles
+
+```sh
+go build -o p2p-vpn ./cmd/p2p-vpn
+./p2p-vpn -gui -gui-host 127.0.0.1 -gui-port 4040 -no-browser -data-dir /path/to/private/data
+```
+
+Keep the privileged management API on loopback. A server snapshots its storage
+root when created. Profiles and identity files are private and replaced
+atomically. Selecting/editing a saved profile changes the next connection;
+connected status describes the running snapshot. A running profile cannot be
+deleted.
+
+New dashboard profiles are clients: no subnet advertisement and no assumed
+identity path. Enable **Advertise Local Subnets** only for deliberate gateways.
+Blank identity generation returns its resolved sandbox path and peer ID.
+Route chips apply globally to a CIDR; clicking an exit-route chip cannot bypass
+the separate **Allow Exit Node** consent. The dashboard uses a safe-area-aware
+bottom navigation below 768px and keeps wide peer tables independently scrollable.
+
+Embedded native shells acknowledge `connect`, `disconnect`, `import-profile`,
+and `export-profile` through `window.P2PVpnNative.postMessage`; permission and
+lifecycle errors restore the dashboard from status. Ordinary browsers use the
+same HTTP API and file import/download controls without a native bridge.
+
+Android's native import picker accepts arbitrary file MIME types because Android
+does not register `.p2pvpn`; JSON structure and portable credentials are still
+validated before import. Other platforms retain the extension filter.
+
+`GET /api/profiles/export?id=...` downloads a `.p2pvpn` JSON profile containing
+private credentials. Handle it like a private key. `POST /api/profiles/import`
+validates portable inline credentials, assigns a new ID, and materializes a
+local identity without accessing sender-supplied host paths. Allow-list paths
+cannot be exported because this schema cannot carry their policy.
+
+`POST /api/routes/select` accepts `profile_id`, `ignored_subnets`, and
+`accept_exit_node`. Changes to the running profile reconcile live routes before
+persisting; failure restores the previous policy and returns an error.
+`/api/status` reports advertised and successfully accepted peer routes.
+
+Library callers use instance-owned `Server.Handler`; `Server.Start` binds
+synchronously and serves asynchronously. `ConnectProfile(ctx, id)` and
+`StartNode(ctx, profile, config)` take a VPN-session context, not a short-lived
+HTTP-request context. Cancellation interrupts bootstrap dialing as well as
+running traffic. Use `Wait` for listener completion and `Stop` for node, HTTP,
+SSE, and sampler teardown. The server can restart after stop. Native adapters
+register before the first connection.
+
+
 ## Security Configurations
 
 The security options are fully optional and can be layered to suit different threat models:
@@ -62,7 +111,7 @@ go mod tidy
 ```
 - **Local build**:
   ```bash
-  go build -o p2p-vpn main.go tun.go tun_darwin.go tun_linux.go tun_unsupported.go tun_windows.go
+  go build -o p2p-vpn ./cmd/p2p-vpn
   ```
 - **Multi-platform build** (using compile.sh):
   ```bash
@@ -74,6 +123,92 @@ go mod tidy
   - `p2p-vpn.win-amd64.exe` (for 64-bit Windows)
   - `p2p-vpn.linux-amd64` (for 64-bit Linux)
   - `p2p-vpn.linux-arm64` (for 64-bit ARM Linux/Docker containers)
+
+### Native Flutter clients
+
+Use **Flutter 3.50.0 or newer**; the checked dependency resolution used its
+bundled Dart 3.14.0. The application retains Dart `>=3.10.0 <4.0.0`.
+The Linux plugin's current hook dependencies require the newer Flutter SDK.
+`flutter_local_notifications` is 21.0.0 because the requested 17.x range
+conflicts with the Linux plugin's `timezone` dependency. Flutter's extracted
+Material widgets come from `material_ui`.
+
+Generate the [mobile bindings](#native-mobile-runtime) before mobile builds.
+Then, from `flutter/`:
+
+```sh
+flutter pub get
+flutter analyze
+# Run the build appropriate to this native host:
+flutter build apk --debug
+flutter build ios --no-codesign
+flutter build macos --release
+flutter build linux --release
+flutter build windows --release
+```
+
+Android uses Gradle 9.5, AGP 9.3.1, Kotlin 2.4.20, Java 17, and core-library
+desugaring. The pinned `share_plus` still requires Flutter's legacy Kotlin/DSL
+compatibility switches; Flutter reports its future migration warning. They do
+not bypass dependency or AAR-metadata validation.
+The JNI runtime requires >=1.2.1: 1.2.0 rejects legacy class descriptors from
+`path_provider_android`, breaking temporary-directory lookup during native
+profile sharing. The application uses the upstream fix, not a patched pub cache.
+Linux requires GTK/CMake/Ninja and **WPE WebKit/WPE Platform >=2.52**, not merely
+WebKitGTK. Windows requires Visual Studio's C++/Windows SDK toolchain and the
+system-wide WebView2 Evergreen Runtime. Apple builds require full Xcode.
+Unsigned iOS output still needs matching App Group/Network Extension
+provisioning before deployment.
+
+The application lockfile preserves the requested WebView versions. Licensed
+upstream sources in `third_party/` carry only these native-build corrections:
+
+| Package | Local correction |
+| --- | --- |
+| `webview_flutter_linux 0.1.0-dev.2` | Skip the WPE Rust hook on non-Linux targets. |
+| `flutter_inappwebview_android 1.1.3` | Use AGP 9's supported optimized ProGuard defaults. |
+| `irondash_engine_context 0.5.5` | Inject Gradle `ExecOperations`; compile Android against API 36. |
+| `file_picker 8.3.7` | Compile Android against API 36, as its lifecycle dependency requires. |
+
+Build desktop distributions from the repository root with
+`./scripts/build-desktop.sh`; set `FLUTTER_BIN=/absolute/path/to/flutter` when
+the SDK is not on `PATH`. Output is `dist/<macos|linux|windows>-<arm64|amd64>/`,
+containing the native shell, Go daemon, and service installer. The script
+requires the target's native host; Go cross-builds do not produce a foreign
+Flutter runner.
+
+Install the trusted package's `install.sh` with `sudo` on macOS/Linux, or
+`install-service.ps1` from an Administrator PowerShell on Windows:
+
+| Host | Installed daemon | Private service data |
+| --- | --- | --- |
+| macOS | `/usr/local/bin/p2p-vpn` | `/Library/Application Support/p2p-vpn` |
+| Linux | `/usr/local/libexec/p2p-vpn` | `/var/lib/p2p-vpn` |
+| Windows | `%ProgramFiles%\p2p-vpn\p2p-vpn.exe` | `%ProgramData%\p2p-vpn` |
+
+The unprivileged shell reuses the service at `http://127.0.0.1:4040/`; initial
+installation is not elevation of an arbitrary selected executable. Linux uses
+Polkit and the unit's TUN/network capabilities; Windows uses real SCM lifecycle
+control, a signed OpenVPN TAP-Windows6 driver, and `tapctl.exe`. Missing TAP or
+WebView2 prerequisites stop installation instead of downloading kernel code.
+The Windows shell verifies effective executable/directory write, deletion, ACL,
+and owner permissions before elevation; ordinary read/execute permissions are
+not write access, and inheritance-only rules do not apply to the current path.
+Local/ad-hoc packages are not authenticated publisher releases.
+
+On macOS, route ownership normalizes Darwin's interface-name and `link#N`
+gateway renderings to the same kernel interface index. A changed gateway or
+interface remains foreign and is never deleted as an owned route.
+Before capture, a real macOS TUN also acquires an interface-scoped physical
+default for `IP_BOUND_IF` lookups. The original default is preserved; a matching
+preexisting scope is reused without ownership. Only an unchanged, owned scope
+is removed, after capture routes or the TUN have retired.
+
+Closing hides the shell to its tray; **Quit leaves the service and VPN running**.
+The tray offers current status, Connect/Disconnect, and Open Dashboard.
+Service shutdown owns tunnel/route cleanup. Installing/upgrading the service
+stops an existing service, so do not run its installer over a VPN you need to
+keep active.
 
 ---
 
@@ -94,6 +229,19 @@ nix build .#p2p-vpn
 ## Setup & Keys
 
 Endpoints require the same **Data Key** for end-to-end AES-GCM encryption. If CA-based PKI is enabled, nodes must also be signed by the CA public key.
+
+Library/native callers select a private storage root with `vpn.SetDataDir`;
+the default is `$HOME/.config/p2p-vpn`. Relative identities and generated
+credentials live beneath `keys/`, with private directories (`0700`) and secret
+files (`0600`). Relative paths cannot escape that root. Explicit absolute key
+paths remain available to local desktop callers.
+
+Inline CA content overrides the CA path. An inline base64 libp2p private key
+overrides hardware/disk identity and is persisted canonically; CLI identity
+acquisition remains hardware-first. Dual-signature PEM is retained intact.
+Native packet owners inject `CustomTun` using `ChannelTun` or a pollable
+`FdTun`; mobile platforms require a custom adapter. Parent cancellation and
+explicit `Node.Stop` both close resources and join owned workers.
 
 ### 1. Generate the Data Key (Required)
 Endpoints must share the same data key (32-byte hex-encoded):
@@ -239,8 +387,88 @@ All parameters can be configured using environment variables (especially useful 
 | `-ca-key` | `P2P_VPN_CA_KEY` | `""` | Path to PEM-encoded CA public key file |
 | `-node-sig` | `P2P_VPN_NODE_SIG` | `""` | Path to PEM-encoded node signature file |
 | `-dry-run` | `P2P_VPN_DRY_RUN` | `false` | Enable Mock TUN device for testing |
+| `-data-dir` | `P2P_VPN_DATA_DIR` | `$HOME/.config/p2p-vpn` | Private profiles, credentials, and generated artifacts |
+| `-no-browser` | — | `false` | Serve the dashboard without opening a browser |
 
 ---
+
+## Native mobile runtime
+
+Build actual gomobile artifacts with Go 1.25.5, an installed Android SDK/NDK
+and JDK (Android), or full Xcode device/simulator SDKs (iOS):
+
+```sh
+./scripts/build-mobile.sh android
+./scripts/build-mobile.sh ios
+```
+
+Android requires configured `ANDROID_HOME`, `ANDROID_NDK_HOME`, and `JAVA_HOME`.
+The builder pins gomobile/gobind revision
+`5b9ecdfb87210bc4c45123627d02792d319d9319`, keeps tools under `.build/mobile/`,
+and enables its required `gotypesalias=0` generator setting. Outputs are
+`flutter/android/app/libs/p2pvpn.aar` (API 24 minimum) and
+`flutter/ios/Frameworks/P2pvpn.xcframework` (iOS 15 minimum).
+
+Android's process-scoped `EngineHolder` retains the management engine;
+`P2pVpnService` owns each native TUN/node session, never the Activity.
+VPN consent precedes startup. Android 13+ notification permission is requested
+separately; denying notifications does not revoke VPN consent. With permission,
+the foreground notification displays profile/IP. `LinkProperties` supplies the
+physical network's DNS endpoints to the protected Go resolver; network changes
+update them without exempting or binding the entire process. TCP, QUIC, and
+resolver sockets must pass `VpnService.protect`.
+Route changes rebuild the OS interface and replace the stable adapter's FD
+without replacing the node or peer identity. Revocation cancels pending startup
+and stops the tunnel. Disconnect acknowledges only after service retirement,
+allowing an immediate subsequent connection.
+
+On iOS, Runner owns profile storage and the loopback management listener;
+PacketTunnelExtension alone owns packets and the runtime node. Provider
+configuration pins immutable snapshot bytes by SHA-256. Runtime credentials
+are materialized in a unique session directory, never over shared credentials.
+Version-1 correlated IPC provides status, exact-session route selection, and
+bounded sequenced logs. Direct mobile HTTP connect/disconnect returns 409:
+native permission and OS provider/service lifecycle are mandatory.
+Provider stop cancels Go startup independently of its serial lifecycle queue
+and releases pending settings callbacks. Late settings completions cannot
+commit into a retired generation; full provider-engine disposal closes packet
+readers and prevents a racing startup from reopening the stopped session.
+
+Both native paths tunnel IPv4 only. Apple device deployment requires matching
+signing/provisioning for `com.p2pvpn.app` and
+`com.p2pvpn.app.PacketTunnelExtension`, App Group `group.com.p2pvpn.app`, and
+Network Extension `packet-tunnel-provider` entitlements. Android release builds
+require a private release keystore configured through `android/key.properties`.
+Unsigned builds and host packet fixtures do not establish device permission,
+background survival, or exit-routing proof.
+
+## Android binding compatibility
+
+`scripts/build-mobile.sh android` uses the pinned Go 1.25.5/libp2p 0.45.0
+dependencies and Android API 24 minimum. The local source replacements under
+`third_party/` retain anet 0.0.5, Pion transport 2.2.10/3.0.7, and mDNS 2.0.7
+implementations and their licenses. Only the Android interface/scope handling
+and its socket consumers are patched.
+
+Android 11+ blocks `RTM_GETLINK` for application UIDs. Interface enumeration
+therefore retains anet's permitted `RTM_GETADDR` and public interface ioctls.
+Named IPv6 scopes are resolved with `SIOCGIFINDEX` before Go socket operations
+and x/net multicast writes; the kernel receives the real numeric interface
+index. This replaces private Go/x/net zone-cache mutation, not IPv6 multicast
+functionality. Unknown interface scopes fail explicitly. Other platforms keep
+standard-library socket types and behavior. Do not bypass linker enforcement
+with `-checklinkname=0`.
+
+The protected QUIC reuse manager also rejects a failed route-cache constructor
+instead of retaining a selector with a nil router. On restricted Android UIDs,
+libp2p can then reuse its protected wildcard UDP listener without a route cache;
+outgoing QUIC must not dereference unavailable netlink state.
+
+After dependency changes, build the actual AAR and Android application, and run
+`go test github.com/wlynxg/anet github.com/pion/transport/v2/stdnet github.com/pion/transport/v3/stdnet github.com/pion/mdns/v2`
+from the repository root. Android-device validation must additionally exercise
+named scoped IPv6 UDP and mDNS multicast on a real enabled interface, since a
+host build cannot prove Android's interface permissions or multicast routing.
 
 ## Known Issues & Limitations
 

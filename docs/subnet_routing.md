@@ -4,6 +4,27 @@ When bridging physical subnets over a peer-to-peer VPN, you may encounter an iss
 
 This guide explains the root cause of this behavior and how to resolve it.
 
+## Client route policy
+
+An endpoint with empty `Advertise` announces only its mesh virtual IP. Remote
+IPv4 advertisements are canonicalized once; invalid/IPv6 advertisements remain
+visible but are not working routes. Exact virtual IPs win over subnet routes;
+subnet forwarding uses longest-prefix match with deterministic peer selection.
+
+Clients reject `0.0.0.0/0` until `AcceptExitNode` is enabled. `IgnoredSubnets`
+matches canonical CIDRs exactly, globally across advertisers. Shared routes are
+installed once and removed after their last owner leaves. Failed installation
+does not enable forwarding; failed removal retains cleanup ownership.
+
+Desktop exit capture uses `0.0.0.0/1` and `128.0.0.0/1`, preserving the physical
+default. Only routes owned by this process are removed. Physical underlay
+selection happens before TUN setup; TCP listeners/dials, QUIC, and DNS use
+protected sockets. Exit activation fails if the selected underlay is unusable;
+reconnect selects a new underlay. No automatic network handover is performed.
+
+Gateway forwarding, firewall permission, and NAT/upstream return routes remain
+administrator responsibilities; the VPN does not configure them automatically.
+
 ---
 
 ## The Root Cause: UDP Wildcard Bind & Route Selection

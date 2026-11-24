@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>p2p-vpn P2P VPN</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -133,6 +133,12 @@
                         <!-- Connected Peers Card -->
                         <div class="glass-card peers-card">
                             <h3>Connected Endpoints & Relays</h3>
+                            <label class="checkbox-container route-policy-control">
+                                <input type="checkbox" id="toggle-exit-node" disabled>
+                                <span class="checkmark"></span>
+                                Allow Exit Node (0.0.0.0/0)
+                            </label>
+                            <p class="help-text">Subnet choices apply to every peer advertising that CIDR. Exit routes require explicit permission.</p>
                             <div class="table-scroll">
                                 <table id="peers-table">
                                     <thead>
@@ -142,11 +148,12 @@
                                             <th>Virtual IP</th>
                                             <th>Status</th>
                                             <th>Latency</th>
+                                            <th>Advertised Routes</th>
                                         </tr>
                                     </thead>
                                     <tbody id="peers-list">
                                         <tr>
-                                            <td colspan="5" class="empty-state">No connected peers. Start the VPN to join the mesh.</td>
+                                            <td colspan="6" class="empty-state">No connected peers. Start the VPN to join the mesh.</td>
                                         </tr>
                                     </tbody>
                                 </table>
@@ -161,9 +168,11 @@
                         <div class="profiles-list-panel glass-card">
                             <div class="panel-header">
                                 <h3>Saved Profiles</h3>
-                                <button class="btn btn-primary btn-sm" id="btn-new-profile">
-                                    + Add New
-                                </button>
+                                <div class="profile-list-actions">
+                                    <button type="button" class="btn btn-outline btn-sm" id="btn-import-profile">Import</button>
+                                    <input type="file" id="import-profile-file" accept=".p2pvpn,.json" hidden>
+                                    <button type="button" class="btn btn-primary btn-sm" id="btn-new-profile">+ Add New</button>
+                                </div>
                             </div>
                             <div class="profiles-list" id="profiles-list-items">
                                 <!-- Populated dynamically -->
@@ -178,10 +187,12 @@
                                         <h3 id="editor-title">Edit Profile</h3>
                                         <div class="editor-actions">
                                             <button type="button" class="btn btn-success btn-sm" id="btn-activate-profile">Use Profile</button>
+                                            <button type="button" class="btn btn-outline btn-sm" id="btn-export-profile" disabled>Export</button>
                                             <button type="button" class="btn btn-outline btn-sm" id="btn-clone-profile">Clone</button>
                                             <button type="button" class="btn btn-danger btn-sm" id="btn-delete-profile">Delete</button>
                                         </div>
                                     </div>
+                                <p class="help-text">Exported .p2pvpn files contain private credentials. Share only with trusted recipients and store securely.</p>
 
                                 <div class="form-grid">
                                     <div class="form-group span-2">
@@ -222,7 +233,15 @@
                                         <input type="text" id="p-tunip" autocomplete="off" placeholder="e.g. 10.200.0.1/24">
                                     </div>
 
-                                    <div class="form-group" id="p-group-advertise">
+                                    <div class="form-group span-2" id="p-group-enable-advertise">
+                                        <label class="checkbox-container">
+                                            <input type="checkbox" id="p-enable-advertise">
+                                            <span class="checkmark"></span>
+                                            Advertise Local Subnets (Gateway / Server Mode)
+                                        </label>
+                                    </div>
+
+                                    <div class="form-group span-2" id="p-group-advertise" hidden>
                                         <label for="p-advertise">Advertised Subnets (Comma-separated)</label>
                                         <input type="text" id="p-advertise" autocomplete="off" placeholder="e.g. 10.100.1.0/24">
                                     </div>
@@ -239,11 +258,12 @@
                                     </div>
 
                                     <div class="form-group span-2">
-                                        <label>Identity Key Path</label>
+                                        <label for="p-identity">Identity Key Path (Optional)</label>
                                         <div class="input-with-button">
-                                            <input type="text" id="p-identity" autocomplete="off" placeholder="identity-endpoint.key">
+                                            <input type="text" id="p-identity" autocomplete="off" placeholder="Leave blank for sandbox keys/identity-endpoint.key">
                                             <button type="button" class="btn btn-outline" id="btn-refresh-peerid">Fetch Peer ID</button>
                                         </div>
+                                        <small class="help-text" id="identity-path-info">Blank uses the server's private sandbox identity.</small>
                                         <div class="peer-id-display" style="display: none;">
                                             <span>Current Identity Peer ID:</span>
                                             <code id="config-peer-id">None</code>
@@ -255,6 +275,12 @@
                                     <div class="form-group span-2">
                                         <label for="p-ca-key">CA Public Key Path (Optional PKI)</label>
                                         <input type="text" id="p-ca-key" autocomplete="off" placeholder="e.g. /path/to/ca.pub">
+                                    </div>
+
+                                    <div class="form-group span-2">
+                                        <label for="p-ca-key-content">Inline CA Public Key (Optional PKI)</label>
+                                        <textarea id="p-ca-key-content" autocomplete="off" rows="4" class="code-area" placeholder="Paste CA public key PEM here..."></textarea>
+                                        <small class="help-text">Inline content takes precedence over the CA public key path.</small>
                                     </div>
 
                                     <div class="form-group span-2">

@@ -2,6 +2,7 @@ package vpn
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"time"
@@ -17,9 +18,20 @@ import (
 	"github.com/multiformats/go-multiaddr"
 )
 
-func MakeHost(ctx context.Context, mode string, privKey crypto.PrivKey, relayAddrs []string, port int, clusterID string, allowedPeers []peer.ID, relayMaxReservations, relayMaxReservationsPerIP, relayMaxReservationsPerASN, autorelayBackoff, autorelayBootDelay, autorelayMinCandidates int, extDNS string) (host.Host, *dht.IpfsDHT, error) {
-	tcpListen := fmt.Sprintf("/ip4/0.0.0.0/tcp/%d", port)
-	udpListen := fmt.Sprintf("/ip4/0.0.0.0/udp/%d/quic-v1", port)
+func MakeHost(ctx context.Context, mode string, privKey crypto.PrivKey, relayAddrs []string, port int, clusterID string, allowedPeers []peer.ID, relayMaxReservations, relayMaxReservationsPerIP, relayMaxReservationsPerASN, autorelayBackoff, autorelayBootDelay, autorelayMinCandidates int, extDNS string, networkOptions *HostNetworkOptions) (host.Host, *dht.IpfsDHT, error) {
+	listenIP := "0.0.0.0"
+	if networkOptions != nil && networkOptions.ListenIP != "" {
+		listenIP = networkOptions.ListenIP
+	}
+	listenAddrs := []string{
+		fmt.Sprintf("/ip4/%s/tcp/%d", listenIP, port),
+		fmt.Sprintf("/ip4/%s/udp/%d/quic-v1", listenIP, port),
+	}
+	if networkOptions != nil && networkOptions.SocketControl != nil && listenIP != "127.0.0.1" {
+		// A physical-interface-bound socket cannot receive loopback traffic.
+		// Keep local peers local using independently protected/exempt sockets.
+		listenAddrs = append(listenAddrs, "/ip4/127.0.0.1/tcp/0", "/ip4/127.0.0.1/udp/0/quic-v1")
+	}
 
 	var bootstrapPeers []peer.AddrInfo
 	for _, addrStr := range relayAddrs {
@@ -37,8 +49,13 @@ func MakeHost(ctx context.Context, mode string, privKey crypto.PrivKey, relayAdd
 
 	opts := []libp2p.Option{
 		libp2p.Identity(privKey),
-		libp2p.ListenAddrStrings(tcpListen, udpListen),
+		libp2p.ListenAddrStrings(listenAddrs...),
 	}
+	transportOpts, finishProtection, err := hostTransportOptions(networkOptions)
+	if err != nil {
+		return nil, nil, err
+	}
+	opts = append(opts, transportOpts...)
 
 	if extDNS != "" {
 		dnsTCPStr := fmt.Sprintf("/dns/%s/tcp/%d", extDNS, port)
@@ -105,8 +122,12 @@ func MakeHost(ctx context.Context, mode string, privKey crypto.PrivKey, relayAdd
 	}
 
 	h, err := libp2p.New(opts...)
-	if err != nil {
-		return nil, nil, err
+	protectionErr := finishProtection()
+	if err != nil || protectionErr != nil {
+		if h != nil {
+			return nil, nil, errors.Join(err, protectionErr, h.Close())
+		}
+		return nil, nil, errors.Join(err, protectionErr)
 	}
 
 	dhtMode := dht.Mode(dht.ModeClient)
@@ -120,7 +141,10 @@ func MakeHost(ctx context.Context, mode string, privKey crypto.PrivKey, relayAdd
 		dht.BootstrapPeers(bootstrapPeers...),
 	)
 
-	return h, kademliaDHT, err
+	if err != nil {
+		return nil, nil, errors.Join(err, h.Close())
+	}
+	return h, kademliaDHT, nil
 }
 
 func GetIdentity(path string) (crypto.PrivKey, error) {

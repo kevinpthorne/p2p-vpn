@@ -45,7 +45,7 @@ func setupTestNode(
 	virtualIP string,
 	advertiseSubnets []string,
 ) *TestNode {
-	h, dhtObj, err := MakeHost(ctx, mode, privKey, relayAddrs, port, clusterID, allowedPeers, 1024, 1024, 1024, 15, 5, 4, "")
+	h, dhtObj, err := MakeHost(ctx, mode, privKey, relayAddrs, port, clusterID, allowedPeers, 1024, 1024, 1024, 15, 5, 4, "", nil)
 	if err != nil {
 		t.Fatalf("failed to start %s host: %v", mode, err)
 	}
@@ -77,7 +77,7 @@ func setupTestNode(
 			defer s.Close()
 			defer rt.ClearStreamIfMatches(remotePeer, s)
 			for {
-				packet, err := ReadFrame(s, nil)
+				packet, err := ReadFrame(s, nil, nil)
 				if err != nil {
 					break
 				}
@@ -119,7 +119,12 @@ func setupTestNode(
 		},
 		DisconnectedF: func(n network.Network, conn network.Conn) {
 			remotePeer := conn.RemotePeer()
-			rt.UnregisterPeer(remotePeer)
+			if len(n.ConnsToPeer(remotePeer)) != 0 {
+				return
+			}
+			if err := rt.UnregisterPeer(remotePeer, tunIfce); err != nil {
+				log.Printf("Failed to remove routes for disconnected test peer %s: %v", remotePeer, err)
+			}
 		},
 	})
 
@@ -285,7 +290,7 @@ func TestMeshCASecurity(t *testing.T) {
 				pktCopy := make([]byte, len(packet))
 				copy(pktCopy, packet)
 
-				q := n.routingTable.GetOrCreateQueue(peerID, n.ctx, n.h, dataKey, n.tun)
+				q := n.routingTable.GetOrCreateQueue(peerID, n.ctx, n.h, dataKey, n.tun, nil, nil)
 				select {
 				case q <- pktCopy:
 				default:

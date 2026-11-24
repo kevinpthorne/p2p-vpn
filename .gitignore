@@ -6,3 +6,7 @@ p2p-vpn.*
 whitelist.txt
 result*
 result-*vendor/
+/.build/
+/dist/
+/flutter/android/app/libs/*.aar
+/flutter/ios/Frameworks/*.xcframework/

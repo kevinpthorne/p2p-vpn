@@ -7,7 +7,7 @@ import (
 	"github.com/kevinpthorne/p2p-vpn/gui"
 )
 
-func handleApp(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleApp(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 	if path == "/" {
 		path = "index.html"

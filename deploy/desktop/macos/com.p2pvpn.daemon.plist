@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>com.p2pvpn.daemon</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/usr/local/bin/p2p-vpn</string>
+        <string>-gui</string>
+        <string>-gui-host</string><string>127.0.0.1</string>
+        <string>-gui-port</string><string>4040</string>
+        <string>-no-browser</string>
+        <string>-data-dir</string><string>/Library/Application Support/p2p-vpn</string>
+    </array>
+    <key>UserName</key><string>root</string>
+    <key>GroupName</key><string>wheel</string>
+    <key>RunAtLoad</key><true/>
+    <key>KeepAlive</key><true/>
+    <key>ProcessType</key><string>Background</string>
+    <key>Umask</key><integer>63</integer>
+    <key>ExitTimeOut</key><integer>30</integer>
+    <key>StandardOutPath</key><string>/Library/Application Support/p2p-vpn/daemon.log</string>
+    <key>StandardErrorPath</key><string>/Library/Application Support/p2p-vpn/daemon-error.log</string>
+</dict>
+</plist>

@@ -28,6 +28,10 @@
     -webkit-font-smoothing: antialiased;
 }
 
+[hidden] {
+    display: none !important;
+}
+
 body {
     background-color: var(--bg-app);
     color: var(--text-primary);
@@ -46,6 +50,7 @@ body {
 /* Sidebar styling */
 .sidebar {
     width: 260px;
+    flex-shrink: 0;
     background-color: var(--bg-sidebar);
     border-right: 1px solid var(--border-card);
     display: flex;
@@ -166,6 +171,8 @@ body {
 /* Main workspace styling */
 .main-content {
     flex: 1;
+    min-width: 0;
+    min-height: 0;
     display: flex;
     flex-direction: column;
     overflow: hidden;
@@ -245,6 +252,8 @@ body {
 /* View Viewport */
 .view-viewport {
     flex: 1;
+    min-width: 0;
+    min-height: 0;
     overflow-y: auto;
     padding: 32px;
     position: relative;
@@ -1054,4 +1063,193 @@ textarea {
 
 ::-webkit-scrollbar-thumb:hover {
     background: rgba(255, 255, 255, 0.15);
+}
+
+/* Keep long keys, profiles, and routes inside their owning panel. */
+.dashboard-grid > *, .profiles-manager > *, .form-grid > *, .pki-panel > *,
+.hero-info, .header-stat, .profile-item-info, .input-with-button input {
+    min-width: 0;
+}
+
+.glass-card, .tab-view, .table-scroll, .form-group {
+    min-width: 0;
+    max-width: 100%;
+}
+
+input, select, textarea {
+    min-width: 0;
+    max-width: 100%;
+}
+
+.help-text, .stat-value, .profile-item-info, .editor-header h3, .peer-routes {
+    overflow-wrap: anywhere;
+}
+
+.editor-header, .editor-actions, .panel-header, .profile-list-actions,
+.logs-actions, .card-header, .form-actions, .peer-id-display, .top-bar-stats {
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+.editor-actions, .profile-list-actions {
+    display: flex;
+    align-items: center;
+}
+
+.table-scroll, .view-viewport, .profiles-list, .log-output-container {
+    -webkit-overflow-scrolling: touch;
+}
+
+#peers-table {
+    min-width: 740px;
+}
+
+.peer-routes {
+    min-width: 190px;
+}
+
+.route-policy-control {
+    margin-bottom: 8px;
+}
+
+.route-chip {
+    display: inline-block;
+    max-width: 100%;
+    margin: 3px 4px 3px 0;
+    padding: 6px 9px;
+    border: 1px solid var(--border-card);
+    border-radius: 12px;
+    font: 12px var(--font-mono);
+    overflow-wrap: anywhere;
+}
+
+.route-chip.accepted {
+    color: var(--accent-green);
+    background: rgba(0, 255, 136, 0.08);
+}
+
+.route-chip.ignored {
+    color: var(--text-secondary);
+    background: rgba(255, 255, 255, 0.04);
+}
+
+button.route-chip:not(:disabled) {
+    cursor: pointer;
+}
+
+button:disabled, .checkbox-container:has(input:disabled) {
+    cursor: not-allowed;
+    opacity: 0.55;
+}
+
+.checkbox-container input:focus-visible ~ .checkmark,
+button.route-chip:focus-visible {
+    outline: 2px solid var(--accent-cyan);
+    outline-offset: 3px;
+}
+
+@media (max-width: 768px) {
+    body, .app-container {
+        height: 100vh;
+        height: 100dvh;
+        width: 100%;
+    }
+
+    .sidebar {
+        position: fixed;
+        inset: auto 0 0;
+        width: 100%;
+        height: calc(64px + env(safe-area-inset-bottom, 0px));
+        padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+        border-right: none;
+        border-top: 1px solid var(--border-card);
+    }
+
+    .logo-area, .sidebar-footer {
+        display: none;
+    }
+
+    .nav-links {
+        flex: none;
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 0;
+        height: 64px;
+    }
+
+    .nav-btn {
+        min-width: 0;
+        padding: 8px 2px;
+        flex-direction: column;
+        justify-content: center;
+        text-align: center;
+        gap: 5px;
+        font-size: 11px;
+        border-radius: 0;
+    }
+
+    .main-content {
+        width: 100%;
+        padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+    }
+
+    .top-bar {
+        height: auto;
+        min-height: 70px;
+        flex-shrink: 0;
+        flex-wrap: wrap;
+        gap: 12px;
+        padding: calc(14px + env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) 14px max(16px, env(safe-area-inset-left, 0px));
+    }
+
+    .top-bar-stats {
+        width: 100%;
+        justify-content: space-between;
+        gap: 12px;
+    }
+
+    .header-stat {
+        flex: 1 1 80px;
+    }
+
+    .view-viewport {
+        padding: 16px max(16px, env(safe-area-inset-right, 0px)) 24px max(16px, env(safe-area-inset-left, 0px));
+    }
+
+    .dashboard-grid, .profiles-manager, .form-grid, .pki-panel {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 16px;
+    }
+
+    .span-2, .connect-hero, .peers-card {
+        grid-column: auto;
+    }
+
+    .glass-card {
+        padding: 16px;
+    }
+
+    .connect-hero {
+        flex-wrap: wrap;
+        gap: 20px;
+    }
+
+    .input-with-button {
+        flex-wrap: wrap;
+    }
+
+    .input-with-button input {
+        flex: 1 1 100%;
+        width: 100%;
+    }
+
+    .peer-id-display code {
+        flex-basis: 100%;
+        text-align: left;
+        padding: 0;
+    }
+
+    .form-actions .btn {
+        width: 100%;
+    }
 }

@@ -1,4 +1,4 @@
-//go:build darwin
+//go:build darwin && !ios && cgo
 
 package identity
 
@@ -14,45 +14,45 @@ SecKeyRef GetOrCreateSEKey(CFStringRef keyLabel, CFErrorRef *error) {
     CFDictionaryAddValue(query, kSecAttrApplicationLabel, keyLabel);
     CFDictionaryAddValue(query, kSecAttrKeyType, kSecAttrKeyTypeECSECPrimeRandom);
     CFDictionaryAddValue(query, kSecReturnRef, kCFBooleanTrue);
-    
+
     SecKeyRef privateKey = NULL;
     OSStatus status = SecItemCopyMatching(query, (CFTypeRef *)&privateKey);
     CFRelease(query);
-    
+
     if (status == errSecSuccess && privateKey != NULL) {
         return privateKey;
     }
-    
+
     // 2. Not found, create it
     CFMutableDictionaryRef attributes = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     CFDictionaryAddValue(attributes, kSecAttrKeyType, kSecAttrKeyTypeECSECPrimeRandom);
-    
+
     int size = 256;
     CFNumberRef sizeNum = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &size);
     CFDictionaryAddValue(attributes, kSecAttrKeySizeInBits, sizeNum);
     CFRelease(sizeNum);
-    
+
     CFDictionaryAddValue(attributes, kSecAttrTokenID, kSecAttrTokenIDSecureEnclave);
-    
+
     CFMutableDictionaryRef privateKeyAttrs = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     CFDictionaryAddValue(privateKeyAttrs, kSecAttrIsPermanent, kCFBooleanTrue);
     CFDictionaryAddValue(privateKeyAttrs, kSecAttrApplicationLabel, keyLabel);
-    
+
     SecAccessControlRef access = SecAccessControlCreateWithFlags(kCFAllocatorDefault, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, kSecAccessControlPrivateKeyUsage, NULL);
     if (access) {
         CFDictionaryAddValue(privateKeyAttrs, kSecAttrAccessControl, access);
     }
-    
+
     CFDictionaryAddValue(attributes, kSecPrivateKeyAttrs, privateKeyAttrs);
-    
+
     privateKey = SecKeyCreateRandomKey(attributes, error);
-    
+
     if (access) {
         CFRelease(access);
     }
     CFRelease(privateKeyAttrs);
     CFRelease(attributes);
-    
+
     return privateKey;
 }
 
@@ -74,7 +74,7 @@ const char* GetCFErrorDescription(CFErrorRef error) {
     if (!error) return "unknown error";
     CFStringRef desc = CFErrorCopyDescription(error);
     if (!desc) return "unknown error";
-    
+
     const char *ptr = CFStringGetCStringPtr(desc, kCFStringEncodingUTF8);
     if (ptr == NULL) {
         // Fallback if fast ptr is not available
@@ -156,19 +156,19 @@ func (k *SEPrivKey) getPubKey() (libp2pcrypto.PubKey, error) {
 	if k.pubKey != nil {
 		return k.pubKey, nil
 	}
-	
+
 	// Unmarshal ANSI X9.63 public key (0x04 + X + Y) into Go crypto.PublicKey
 	x, y := elliptic.Unmarshal(elliptic.P256(), k.pubBytes)
 	if x == nil {
 		return nil, errors.New("failed to parse SE public key")
 	}
-	
+
 	goPubKey := ecdsa.PublicKey{
 		Curve: elliptic.P256(),
 		X:     x,
 		Y:     y,
 	}
-	
+
 	pub, err := libp2pcrypto.ECDSAPublicKeyFromPubKey(goPubKey)
 	if err != nil {
 		return nil, err
@@ -203,10 +203,10 @@ func (k *SEPrivKey) Cryptographic() bool {
 
 func (k *SEPrivKey) Sign(data []byte) ([]byte, error) {
 	hash := sha256.Sum256(data)
-	
+
 	cDigest := C.CFDataCreate(C.kCFAllocatorDefault, (*C.UInt8)(unsafe.Pointer(&hash[0])), C.CFIndex(len(hash)))
 	defer C.CFRelease(C.CFTypeRef(cDigest))
-	
+
 	var cErr C.CFErrorRef
 	cSig := C.SignDigest(k.secKey, cDigest, &cErr)
 	if cSig == 0 {
@@ -218,9 +218,9 @@ func (k *SEPrivKey) Sign(data []byte) ([]byte, error) {
 		return nil, errors.New("SE sign failed (unknown)")
 	}
 	defer C.CFRelease(C.CFTypeRef(cSig))
-	
+
 	sigBytes := C.GoBytes(unsafe.Pointer(C.CFDataGetBytePtr(cSig)), C.int(C.CFDataGetLength(cSig)))
-	
+
 	// SecKeyCreateSignature with ECDSASignatureDigestX962SHA256 returns an ASN.1 DER signature,
 	// which is exactly what libp2p ECDSA keys use natively.
 	return sigBytes, nil

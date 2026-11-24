@@ -8,6 +8,82 @@ let isConnected = false;
 let logEventSource = null;
 let uptimeInterval = null;
 let uptimeSeconds = 0;
+let routePolicy = { profileId: '', ignored: [], acceptExit: false };
+let routeMutationPending = false;
+let lifecyclePending = false;
+let statusEpoch = 0;
+let statusRequest = 0;
+let appliedStatusRequest = 0;
+let policyReady = false;
+const nativeRequests = new Map();
+let nativeRequestSequence = 0;
+
+function hasNativeBridge() {
+    return typeof window.P2PVpnNative?.postMessage === 'function';
+}
+
+function nativeAction(action, profileId = '') {
+    if (!['127.0.0.1', 'localhost', '[::1]'].includes(window.location.hostname)) {
+        return Promise.reject(new Error('Native actions are restricted to the local dashboard.'));
+    }
+    const id = `${Date.now()}-${++nativeRequestSequence}`;
+    return new Promise((resolve, reject) => {
+        nativeRequests.set(id, { resolve, reject });
+        try {
+            window.P2PVpnNative.postMessage(JSON.stringify({ id, action, profile_id: profileId }));
+        } catch (err) {
+            nativeRequests.delete(id);
+            reject(err);
+        }
+    });
+}
+
+window.p2pVpnNativeResult = (result) => {
+    const pending = nativeRequests.get(result?.id);
+    if (!pending) return;
+    nativeRequests.delete(result.id);
+    if (result.success === true) pending.resolve();
+    else pending.reject(new Error(typeof result.error === 'string' ? result.error : result.error?.message || 'Native action cancelled or failed.'));
+};
+
+function updateRouteControls() {
+    const disabled = !policyReady || !routePolicy.profileId || routeMutationPending || lifecyclePending;
+    const exitToggle = document.getElementById('toggle-exit-node');
+    exitToggle.checked = routePolicy.acceptExit;
+    exitToggle.disabled = disabled;
+    document.querySelectorAll('button.route-chip').forEach(button => { button.disabled = disabled; });
+}
+
+async function selectRoutePolicy(ignored, acceptExit) {
+    if (!policyReady || !routePolicy.profileId || routeMutationPending || lifecyclePending) return;
+    routeMutationPending = true;
+    const profileId = routePolicy.profileId;
+    statusEpoch++;
+    updateRouteControls();
+    try {
+        const result = await apiFetch('/api/routes/select', {
+            method: 'POST',
+            body: JSON.stringify({
+                profile_id: profileId,
+                ignored_subnets: [...ignored],
+                accept_exit_node: acceptExit
+            })
+        });
+        if (result.error) throw new Error(result.error);
+        const saved = profiles.find(profile => profile.id === profileId);
+        if (saved) {
+            saved.ignored_subnets = [...ignored];
+            saved.accept_exit_node = acceptExit;
+        }
+    } catch (err) {
+        alert(`Unable to update route policy: ${err.message}`);
+    } finally {
+        statusEpoch++;
+        await pollStatus(true);
+        routeMutationPending = false;
+        updateRouteControls();
+    }
+}
 
 // Speed history for chart (last 30 seconds)
 const maxChartPoints = 30;
@@ -41,6 +117,11 @@ document.addEventListener('DOMContentLoaded', () => {
     initProfiles();
     initPKI();
     initLogs();
+    document.getElementById('toggle-exit-node').addEventListener('change', (event) => {
+        const acceptExit = event.target.checked;
+        event.target.checked = routePolicy.acceptExit;
+        selectRoutePolicy(routePolicy.ignored, acceptExit);
+    });
     
     // Start periodic status updates
     pollStatus();
@@ -100,9 +181,24 @@ async function apiFetch(endpoint, options = {}) {
 }
 
 // Status Polling
-async function pollStatus() {
+async function pollStatus(force = false) {
+    if (!force && (routeMutationPending || lifecyclePending)) return;
+    const epoch = statusEpoch;
+    const request = ++statusRequest;
     const data = await apiFetch('/api/status');
-    if (data.error) return;
+    if (epoch !== statusEpoch || request < appliedStatusRequest) return;
+    if (data.error) {
+        policyReady = false;
+        if (lifecyclePending) {
+            document.getElementById('vpn-toggle').checked = isConnected;
+            document.getElementById('status-text').textContent = 'STATUS UNAVAILABLE';
+            document.getElementById('status-dot').className = 'status-dot disconnected';
+        }
+        updateRouteControls();
+        return;
+    }
+    appliedStatusRequest = request;
+    policyReady = true;
     
     // Update Connection State
     const statusDot = document.getElementById('status-dot');
@@ -139,6 +235,11 @@ async function pollStatus() {
     document.getElementById('vpn-ip-val').textContent = data.virtual_ip || '-';
     
     activeProfileId = data.active_profile_id || '';
+    routePolicy = {
+        profileId: activeProfileId,
+        ignored: [...new Set((data.ignored_subnets || []).map(canonicalIPv4CIDR).filter(Boolean))],
+        acceptExit: data.accept_exit_node === true
+    };
     
     // Update performance stats
     updateSpeedIndicator('down-speed', data.down_speed_bps);
@@ -154,6 +255,7 @@ async function pollStatus() {
     
     // Update peers table & graph data
     updatePeersData(data);
+    updateRouteControls();
 }
 
 // Uptime Timer
@@ -197,42 +299,40 @@ function updateSpeedIndicator(elementId, bps) {
     }
 }
 
-// VPN Toggle Listener
-document.getElementById('vpn-toggle').addEventListener('change', async (e) => {
-    const connect = e.target.checked;
-    
-    const statusDot = document.getElementById('status-dot');
-    const statusText = document.getElementById('status-text');
-    
-    if (connect) {
-        if (!activeProfileId) {
-            alert('Please select or configure an active profile in the Profiles tab first!');
-            e.target.checked = false;
-            return;
+// Native lifecycle acknowledgement includes OS permission and service/provider startup.
+document.getElementById('vpn-toggle').addEventListener('change', async (event) => {
+    const toggle = event.target;
+    const connect = toggle.checked;
+    toggle.checked = isConnected;
+    if (lifecyclePending || routeMutationPending) return;
+    if (connect && !activeProfileId) {
+        alert('Please select or configure an active profile in the Profiles tab first!');
+        return;
+    }
+    lifecyclePending = true;
+    statusEpoch++;
+    toggle.disabled = true;
+    updateRouteControls();
+    document.getElementById('status-dot').className = 'status-dot connecting';
+    document.getElementById('status-text').textContent = connect ? 'CONNECTING...' : 'DISCONNECTING...';
+    try {
+        if (hasNativeBridge()) {
+            await nativeAction(connect ? 'connect' : 'disconnect', activeProfileId);
+        } else {
+            const result = await apiFetch(connect ? '/api/connect' : '/api/disconnect', {
+                method: 'POST',
+                ...(connect ? { body: JSON.stringify({ profile_id: activeProfileId }) } : {})
+            });
+            if (result.error) throw new Error(result.error);
         }
-        
-        statusDot.className = 'status-dot connecting';
-        statusText.textContent = 'CONNECTING...';
-        statusText.style.color = 'var(--accent-yellow)';
-        
-        const res = await apiFetch('/api/connect', {
-            method: 'POST',
-            body: JSON.stringify({ profile_id: activeProfileId })
-        });
-        
-        if (res.error) {
-            alert(`Failed to start VPN: ${res.error}`);
-            pollStatus();
-        }
-    } else {
-        statusDot.className = 'status-dot disconnected';
-        statusText.textContent = 'DISCONNECTING...';
-        
-        const res = await apiFetch('/api/disconnect', { method: 'POST' });
-        if (res.error) {
-            alert(`Failed to stop VPN: ${res.error}`);
-        }
-        pollStatus();
+    } catch (err) {
+        alert(`Failed to ${connect ? 'start' : 'stop'} VPN: ${err.message}`);
+    } finally {
+        statusEpoch++;
+        await pollStatus(true);
+        lifecyclePending = false;
+        toggle.disabled = false;
+        updateRouteControls();
     }
 });
 
@@ -310,6 +410,19 @@ function drawSpeedLine(ctx, data, w, h, maxVal, strokeColor, fillColor) {
     ctx.fill();
 }
 
+// Only canonical IPv4 prefixes are actionable; other advertisements remain visible as text.
+function canonicalIPv4CIDR(value) {
+    if (typeof value !== 'string') return null;
+    const match = value.match(/^((?:0|[1-9]\d{0,2})\.(?:0|[1-9]\d{0,2})\.(?:0|[1-9]\d{0,2})\.(?:0|[1-9]\d{0,2}))\/(0|[1-9]\d?)$/);
+    if (!match) return null;
+    const octets = match[1].split('.').map(Number);
+    const prefix = Number(match[2]);
+    if (prefix > 32 || octets.some(octet => octet > 255)) return null;
+    const address = octets.reduce((result, octet) => ((result << 8) | octet) >>> 0, 0);
+    const network = (address & (prefix === 0 ? 0 : (0xffffffff << (32 - prefix)))) >>> 0;
+    return [24, 16, 8, 0].map(shift => (network >>> shift) & 255).join('.') + '/' + prefix;
+}
+
 // Connected Peers updates and Topology map data
 function updatePeersData(statusData) {
     const tbody = document.getElementById('peers-list');
@@ -320,32 +433,71 @@ function updatePeersData(statusData) {
     const allPeers = [...endpoints, ...relays];
     
     if (allPeers.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="5" class="empty-state">No connected peers. Start the VPN to join the mesh.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="6" class="empty-state">No connected peers. Start the VPN to join the mesh.</td></tr>`;
         mapLinks = [];
         mapNodes = [];
         return;
     }
     
-    // Populate list
-    let html = '';
+    tbody.replaceChildren();
     allPeers.forEach(peer => {
-        const isRelay = peer.role === 'relay';
-        const roleText = isRelay ? 'Relay' : 'Endpoint';
-        const roleClass = isRelay ? 'relay' : 'endpoint';
-        const ipText = peer.virtual_ip || (isRelay ? 'Relay Node' : '-');
-        const latencyText = peer.latency_ms >= 0 ? `${peer.latency_ms} ms` : 'N/A';
-        
-        html += `
-            <tr>
-                <td class="code-area" title="${peer.peer_id}">${peer.peer_id.slice(0, 16)}...</td>
-                <td><span class="peer-role-badge ${roleClass}">${roleText}</span></td>
-                <td class="code-area">${ipText}</td>
-                <td><span class="peer-status-active">Active</span></td>
-                <td class="code-area">${latencyText}</td>
-            </tr>
-        `;
+        const isRelay = relays.includes(peer) || peer.role === 'relay';
+        const row = document.createElement('tr');
+        function cell(text, className = '') {
+            const td = document.createElement('td');
+            td.className = className;
+            td.textContent = text;
+            row.appendChild(td);
+            return td;
+        }
+        const peerId = peer.peer_id || '';
+        cell(`${peerId.slice(0, 16)}…`, 'code-area').title = peerId;
+        const role = document.createElement('span');
+        role.className = `peer-role-badge ${isRelay ? 'relay' : 'endpoint'}`;
+        role.textContent = isRelay ? 'Relay' : 'Endpoint';
+        cell('').appendChild(role);
+        cell(peer.virtual_ip || (isRelay ? 'Relay Node' : '-'), 'code-area');
+        const state = document.createElement('span');
+        state.className = 'peer-status-active';
+        state.textContent = 'Active';
+        cell('').appendChild(state);
+        cell(peer.latency_ms >= 0 ? `${peer.latency_ms} ms` : 'N/A', 'code-area');
+        const routes = cell('', 'peer-routes');
+        const advertised = Array.isArray(peer.advertised_subnets) ? peer.advertised_subnets : [];
+        const accepted = new Set((peer.accepted_subnets || []).map(canonicalIPv4CIDR).filter(Boolean));
+        if (isRelay) {
+            routes.textContent = advertised.length ? advertised.join(', ') : 'Relay (No subnet routes)';
+        } else if (!advertised.length) {
+            routes.textContent = 'Client (No subnets)';
+        } else {
+            const rendered = new Set();
+            advertised.forEach(value => {
+                const cidr = canonicalIPv4CIDR(value);
+                const label = cidr || String(value);
+                if (rendered.has(label)) return;
+                rendered.add(label);
+                const chip = document.createElement(cidr ? 'button' : 'span');
+                chip.className = `route-chip ${cidr && accepted.has(cidr) ? 'accepted' : 'ignored'}`;
+                chip.textContent = label;
+                if (cidr) {
+                    chip.type = 'button';
+                    const ignored = routePolicy.ignored.includes(cidr);
+                    chip.setAttribute('aria-pressed', String(!ignored));
+                    chip.title = ignored ? 'Allow this CIDR globally (exit routes still need permission)' : 'Ignore this CIDR globally';
+                    chip.addEventListener('click', () => {
+                        const next = new Set(routePolicy.ignored);
+                        if (next.has(cidr)) next.delete(cidr);
+                        else next.add(cidr);
+                        selectRoutePolicy([...next], routePolicy.acceptExit);
+                    });
+                } else {
+                    chip.title = 'Not a supported IPv4 route';
+                }
+                routes.appendChild(chip);
+            });
+        }
+        tbody.appendChild(row);
     });
-    tbody.innerHTML = html;
     
     // Update mesh nodes & links for animation
     updateMeshTopology(statusData);
@@ -697,10 +849,99 @@ async function initProfiles() {
     const listItems = document.getElementById('profiles-list-items');
     const editorCard = document.getElementById('profile-editor-card');
     const form = document.getElementById('profile-form');
+    let editorBase = {};
+    let editorGeneration = 0;
+    let identityReplaced = false;
+    const exportButton = document.getElementById('btn-export-profile');
+    const importButton = document.getElementById('btn-import-profile');
+    const importFile = document.getElementById('import-profile-file');
+
+    function updateSavedActions() {
+        const saved = Boolean(document.getElementById('edit-profile-id').value);
+        exportButton.disabled = !saved;
+        document.getElementById('btn-delete-profile').disabled = !saved;
+        document.getElementById('btn-activate-profile').disabled = !saved || document.getElementById('edit-profile-id').value === activeProfileId;
+    }
+
+    importButton.addEventListener('click', async () => {
+        if (!hasNativeBridge()) {
+            importFile.click();
+            return;
+        }
+        importButton.disabled = true;
+        try {
+            await nativeAction('import-profile', '');
+            await loadProfilesList();
+            await pollStatus();
+        } catch (err) {
+            alert(`Unable to import profile: ${err.message}`);
+        } finally {
+            importButton.disabled = false;
+        }
+    });
+
+    importFile.addEventListener('change', async () => {
+        const file = importFile.files[0];
+        if (!file) return;
+        importButton.disabled = true;
+        try {
+            const profile = JSON.parse(await file.text());
+            if (!profile || typeof profile !== 'object' || Array.isArray(profile)) {
+                throw new Error('The file must contain a profile JSON object.');
+            }
+            const result = await apiFetch('/api/profiles/import', {
+                method: 'POST',
+                body: JSON.stringify(profile)
+            });
+            if (result.error) throw new Error(result.error);
+            await loadProfilesList();
+            editProfile(result.id);
+            await pollStatus();
+        } catch (err) {
+            alert(`Unable to import profile: ${err.message}`);
+        } finally {
+            importButton.disabled = false;
+            importFile.value = '';
+        }
+    });
+
+    exportButton.addEventListener('click', async () => {
+        const id = document.getElementById('edit-profile-id').value;
+        if (!id) return;
+        if (!confirm('This export contains private credentials. Store it securely and share only with trusted recipients. Export the saved profile?')) return;
+        exportButton.disabled = true;
+        try {
+            if (hasNativeBridge()) {
+                await nativeAction('export-profile', id);
+            } else {
+                const response = await fetch(`/api/profiles/export?id=${encodeURIComponent(id)}`);
+                if (!response.ok) throw new Error(await response.text() || response.statusText);
+                const blob = await response.blob();
+                const disposition = response.headers.get('Content-Disposition') || '';
+                const filename = disposition.match(/filename="([^"]+)"/)?.[1] || 'profile.p2pvpn';
+                const link = document.createElement('a');
+                const url = URL.createObjectURL(blob);
+                link.href = url;
+                link.download = filename.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_');
+                document.body.appendChild(link);
+                link.click();
+                link.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+            }
+        } catch (err) {
+            alert(`Unable to export profile: ${err.message}`);
+        } finally {
+            updateSavedActions();
+        }
+    });
     
     // Refresh List
     async function loadProfilesList() {
         const data = await apiFetch('/api/profiles');
+        if (data.error) {
+            alert(`Unable to load profiles: ${data.error}`);
+            return;
+        }
         profiles = data.profiles || [];
         
         listItems.innerHTML = '';
@@ -711,14 +952,14 @@ async function initProfiles() {
         }
         
         profiles.forEach(p => {
-            const isProfileActive = p.name === document.getElementById('active-profile-name').textContent;
+            const isProfileActive = p.id === activeProfileId;
             
             const div = document.createElement('div');
             div.className = `profile-item ${p.id === document.getElementById('edit-profile-id').value ? 'active' : ''}`;
             div.innerHTML = `
                 <div class="profile-item-info">
                     <h4>${escapeHTML(p.name)}</h4>
-                    <span>${p.mode} &bull; ${escapeHTML(p.cluster_id)}</span>
+                    <span>${escapeHTML(p.mode)} &bull; ${escapeHTML(p.cluster_id)}</span>
                 </div>
                 ${isProfileActive ? `<span class="profile-active-tag">Active</span>` : ''}
             `;
@@ -728,45 +969,26 @@ async function initProfiles() {
     }
     
     function updateModeVisibility(mode) {
-        const divider = document.getElementById('p-divider-vpn');
-        const groupTunip = document.getElementById('p-group-tunip');
-        const groupAdvertise = document.getElementById('p-group-advertise');
-        const groupDatakey = document.getElementById('p-group-datakey');
-        
-        if (mode === 'relay') {
-            if (divider) divider.style.display = 'none';
-            if (groupTunip) {
-                groupTunip.style.display = 'none';
-                document.getElementById('p-tunip').disabled = true;
-            }
-            if (groupAdvertise) {
-                groupAdvertise.style.display = 'none';
-                document.getElementById('p-advertise').disabled = true;
-            }
-            if (groupDatakey) {
-                groupDatakey.style.display = 'none';
-                document.getElementById('p-datakey').disabled = true;
-            }
-        } else {
-            if (divider) divider.style.display = 'block';
-            if (groupTunip) {
-                groupTunip.style.display = 'block';
-                document.getElementById('p-tunip').disabled = false;
-            }
-            if (groupAdvertise) {
-                groupAdvertise.style.display = 'block';
-                document.getElementById('p-advertise').disabled = false;
-            }
-            if (groupDatakey) {
-                groupDatakey.style.display = 'block';
-                document.getElementById('p-datakey').disabled = false;
-            }
+        const relay = mode === 'relay';
+        document.getElementById('p-divider-vpn').hidden = relay;
+        for (const [group, input] of [['p-group-tunip', 'p-tunip'], ['p-group-datakey', 'p-datakey']]) {
+            document.getElementById(group).hidden = relay;
+            document.getElementById(input).disabled = relay;
         }
+        const advertiseToggle = document.getElementById('p-enable-advertise');
+        document.getElementById('p-group-enable-advertise').hidden = relay;
+        advertiseToggle.disabled = relay;
+        const showAdvertise = !relay && advertiseToggle.checked;
+        document.getElementById('p-group-advertise').hidden = !showAdvertise;
+        document.getElementById('p-advertise').disabled = !showAdvertise;
     }
     
     function editProfile(id) {
         const p = profiles.find(x => x.id === id);
         if (!p) return;
+        editorBase = JSON.parse(JSON.stringify(p));
+        editorGeneration++;
+        identityReplaced = false;
         
         // Highlight active list item
         document.querySelectorAll('.profile-item').forEach(el => el.classList.remove('active'));
@@ -789,6 +1011,7 @@ async function initProfiles() {
         
         document.getElementById('p-name').value = p.name;
         document.getElementById('p-mode').value = p.mode;
+        document.getElementById('p-enable-advertise').checked = Boolean(p.advertise?.trim());
         updateModeVisibility(p.mode);
         document.getElementById('p-cluster').value = p.cluster_id;
         document.getElementById('p-port').value = p.port || '';
@@ -798,6 +1021,7 @@ async function initProfiles() {
         document.getElementById('p-datakey').value = p.data_key || '';
         document.getElementById('p-identity').value = p.identity_path || '';
         document.getElementById('p-ca-key').value = p.ca_key_path || '';
+        document.getElementById('p-ca-key-content').value = p.ca_key_content || '';
         document.getElementById('p-sig-content').value = p.node_sig_content || '';
         document.getElementById('p-allowed-peers').value = p.allowed_peers_path || '';
         document.getElementById('p-relays').value = p.relay_addrs ? p.relay_addrs.join('\n') : '';
@@ -806,33 +1030,48 @@ async function initProfiles() {
         document.querySelector('.peer-id-display').style.display = 'none';
         
         editorCard.style.display = 'block';
+        updateSavedActions();
+        document.getElementById('identity-path-info').textContent = p.identity_key_content
+            ? 'This profile retains an inline private identity, which takes precedence over the path.'
+            : p.identity_path || "Blank uses the server's private sandbox identity.";
         
         // Auto-refresh Peer ID info for the profile key path
         fetchIdentityPeerId();
     }
     
     // Fetch Peer ID for the active identity path
-    async function fetchIdentityPeerId() {
-        const path = document.getElementById('p-identity').value.trim();
-        if (!path) return;
-        
+    async function fetchIdentityPeerId(showErrors = false) {
+        const input = document.getElementById('p-identity');
+        const path = input.value.trim();
+        const generation = editorGeneration;
+        if (editorBase.identity_key_content && !identityReplaced && path === (editorBase.identity_path || '')) {
+            document.querySelector('.peer-id-display').style.display = 'none';
+            document.getElementById('identity-path-info').textContent = 'Inline private identity retained; its Peer ID is shown in status when connected.';
+            return;
+        }
         const res = await apiFetch('/api/identities/info', {
             method: 'POST',
-            body: JSON.stringify({ path: path })
+            body: JSON.stringify({ path })
         });
-        
+        if (generation !== editorGeneration || input.value.trim() !== path) return;
         const box = document.querySelector('.peer-id-display');
-        const code = document.getElementById('config-peer-id');
-        
         if (res.peer_id) {
-            code.textContent = res.peer_id;
+            document.getElementById('config-peer-id').textContent = res.peer_id;
             box.style.display = 'flex';
+            document.getElementById('identity-path-info').textContent = res.path || path;
         } else {
             box.style.display = 'none';
+            if (showErrors) alert(`Unable to read identity: ${res.error || 'No Peer ID returned.'}`);
         }
     }
     
-    document.getElementById('btn-refresh-peerid').addEventListener('click', fetchIdentityPeerId);
+    document.getElementById('btn-refresh-peerid').addEventListener('click', () => fetchIdentityPeerId(true));
+    document.getElementById('p-identity').addEventListener('input', () => {
+        document.querySelector('.peer-id-display').style.display = 'none';
+    });
+    document.getElementById('p-enable-advertise').addEventListener('change', () => {
+        updateModeVisibility(document.getElementById('p-mode').value);
+    });
     
     document.getElementById('p-mode').addEventListener('change', (e) => {
         updateModeVisibility(e.target.value);
@@ -850,12 +1089,8 @@ async function initProfiles() {
     // Generate new identity file
     document.getElementById('btn-gen-identity').addEventListener('click', async () => {
         const path = document.getElementById('p-identity').value.trim();
-        if (!path) {
-            alert('Please specify an Identity Key Path first!');
-            return;
-        }
-        
-        if (!confirm(`Generate a new identity key file at "${path}"? This will overwrite any existing key at that path.`)) {
+        const generation = editorGeneration;
+        if (!confirm(`Generate a new identity key at ${path ? `"${path}"` : 'the default sandbox path'}? This replaces any existing key there.`)) {
             return;
         }
         
@@ -864,11 +1099,15 @@ async function initProfiles() {
             body: JSON.stringify({ path: path })
         });
         
+        if (generation !== editorGeneration || document.getElementById('p-identity').value.trim() !== path) return;
         if (res.error) {
             alert(`Error generating identity key: ${res.error}`);
         } else {
-            alert(`Identity generated successfully!`);
-            fetchIdentityPeerId();
+            identityReplaced = true;
+            document.getElementById('p-identity').value = res.path || path;
+            document.getElementById('identity-path-info').textContent = res.path || path;
+            document.getElementById('config-peer-id').textContent = res.peer_id;
+            document.querySelector('.peer-id-display').style.display = 'flex';
         }
     });
     
@@ -890,6 +1129,10 @@ async function initProfiles() {
     // Save Form
     form.addEventListener('submit', async (e) => {
         e.preventDefault();
+        if (routeMutationPending || lifecyclePending) {
+            alert('Wait for the current VPN or route change to finish before saving.');
+            return;
+        }
         
         const id = document.getElementById('edit-profile-id').value;
         const relaysText = document.getElementById('p-relays').value;
@@ -899,6 +1142,8 @@ async function initProfiles() {
             
         const mode = document.getElementById('p-mode').value;
         const payload = {
+            ...editorBase,
+            ...(id ? profiles.find(profile => profile.id === id) : {}),
             id: id,
             name: document.getElementById('p-name').value.trim(),
             mode: mode,
@@ -906,25 +1151,37 @@ async function initProfiles() {
             port: parseInt(document.getElementById('p-port').value) || 0,
             dry_run: document.getElementById('p-dryrun').checked,
             tun_ip: mode === 'relay' ? '' : document.getElementById('p-tunip').value.trim(),
-            advertise: mode === 'relay' ? '' : document.getElementById('p-advertise').value.trim(),
+            advertise: mode === 'relay' || !document.getElementById('p-enable-advertise').checked ? '' : document.getElementById('p-advertise').value.trim(),
             data_key: mode === 'relay' ? '' : document.getElementById('p-datakey').value.trim(),
             identity_path: document.getElementById('p-identity').value.trim(),
             ca_key_path: document.getElementById('p-ca-key').value.trim(),
+            ca_key_content: document.getElementById('p-ca-key-content').value.trim(),
             node_sig_content: document.getElementById('p-sig-content').value.trim(),
             allowed_peers_path: document.getElementById('p-allowed-peers').value.trim(),
             relay_addrs: relay_addrs
         };
+        if (identityReplaced || payload.identity_path !== (editorBase.identity_path || '')) {
+            payload.identity_key_content = '';
+        }
         
-        const res = await apiFetch('/api/profiles', {
-            method: 'POST',
-            body: JSON.stringify(payload)
-        });
-        
-        if (res.error) {
-            alert(`Error saving profile: ${res.error}`);
-        } else {
+        routeMutationPending = true;
+        statusEpoch++;
+        updateRouteControls();
+        try {
+            const res = await apiFetch('/api/profiles', {
+                method: 'POST',
+                body: JSON.stringify(payload)
+            });
+            if (res.error) throw new Error(res.error);
             await loadProfilesList();
             editProfile(res.id);
+        } catch (err) {
+            alert(`Error saving profile: ${err.message}`);
+        } finally {
+            statusEpoch++;
+            await pollStatus(true);
+            routeMutationPending = false;
+            updateRouteControls();
         }
     });
     
@@ -933,13 +1190,20 @@ async function initProfiles() {
         document.getElementById('edit-profile-id').value = '';
         document.getElementById('editor-title').textContent = 'Create New Profile';
         form.reset();
+        editorBase = {};
+        editorGeneration++;
+        identityReplaced = false;
+        updateSavedActions();
         
         // Generate defaults
         document.getElementById('p-name').value = 'New Profile';
         document.getElementById('p-mode').value = 'endpoint';
         updateModeVisibility('endpoint');
         document.getElementById('p-cluster').value = 'my-vpn-cluster';
-        document.getElementById('p-identity').value = 'identity-endpoint.key';
+        document.getElementById('p-identity').value = '';
+        document.getElementById('p-advertise').value = '';
+        document.getElementById('p-enable-advertise').checked = false;
+        document.getElementById('identity-path-info').textContent = "Blank uses the server's private sandbox identity.";
         document.getElementById('p-dryrun').checked = false;
         
         document.querySelector('.peer-id-display').style.display = 'none';
@@ -950,44 +1214,74 @@ async function initProfiles() {
     document.getElementById('btn-delete-profile').addEventListener('click', async () => {
         const id = document.getElementById('edit-profile-id').value;
         if (!id) return;
+        if (routeMutationPending || lifecyclePending) {
+            alert('Wait for the current VPN or route change to finish before deleting.');
+            return;
+        }
         
         if (!confirm('Are you sure you want to delete this profile?')) return;
         
-        const res = await apiFetch(`/api/profiles?id=${id}`, {
-            method: 'DELETE'
-        });
-        
-        if (res.error) {
-            alert(`Error deleting profile: ${res.error}`);
-        } else {
+        routeMutationPending = true;
+        statusEpoch++;
+        updateRouteControls();
+        try {
+            const res = await apiFetch(`/api/profiles?id=${encodeURIComponent(id)}`, {
+                method: 'DELETE'
+            });
+            if (res.error) throw new Error(res.error);
             document.getElementById('edit-profile-id').value = '';
+            editorGeneration++;
+            editorBase = {};
             editorCard.style.display = 'none';
+            updateSavedActions();
             await loadProfilesList();
+        } catch (err) {
+            alert(`Error deleting profile: ${err.message}`);
+        } finally {
+            statusEpoch++;
+            await pollStatus(true);
+            routeMutationPending = false;
+            updateRouteControls();
         }
     });
     
     // Clone Profile
     document.getElementById('btn-clone-profile').addEventListener('click', () => {
+        const source = profiles.find(profile => profile.id === document.getElementById('edit-profile-id').value);
+        editorBase = { ...editorBase, ...source };
+        editorGeneration++;
         document.getElementById('edit-profile-id').value = '';
         document.getElementById('p-name').value = `${document.getElementById('p-name').value} (Copy)`;
         document.getElementById('editor-title').textContent = 'Create New Profile';
+        updateSavedActions();
     });
     
     // Activate Profile
     document.getElementById('btn-activate-profile').addEventListener('click', async () => {
         const id = document.getElementById('edit-profile-id').value;
+        if (routeMutationPending || lifecyclePending) {
+            alert('Wait for the current VPN or route change to finish before selecting a profile.');
+            return;
+        }
         if (!id) return;
         
-        const res = await apiFetch('/api/profiles/active', {
-            method: 'POST',
-            body: JSON.stringify({ profile_id: id })
-        });
-        
-        if (res.error) {
-            alert(`Error activating profile: ${res.error}`);
-        } else {
-            await pollStatus();
+        routeMutationPending = true;
+        statusEpoch++;
+        updateRouteControls();
+        try {
+            const res = await apiFetch('/api/profiles/active', {
+                method: 'POST',
+                body: JSON.stringify({ profile_id: id })
+            });
+            if (res.error) throw new Error(res.error);
             await loadProfilesList();
+        } catch (err) {
+            alert(`Error activating profile: ${err.message}`);
+        } finally {
+            statusEpoch++;
+            await pollStatus(true);
+            routeMutationPending = false;
+            updateRouteControls();
             editProfile(id);
         }
     });
