@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
-	"time"
 
 	"github.com/cloudflare/circl/sign/mldsa/mldsa87"
 	"github.com/kevinpthorne/p2p-vpn/pkg/pki"
@@ -16,6 +15,12 @@ import (
 
 func HandleIncomingHandshake(ctx context.Context, h host.Host, s network.Stream, localMode string, localVirtualIP string, localSubnets []string, routingTable *RoutingTable, tunIfce TunInterface, caPubKey *mldsa87.PublicKey, localSignature []byte, disableIPAuth bool) {
 	defer s.Close()
+	release, err := boundHandshake(ctx, s)
+	if err != nil {
+		log.Printf("Failed to bound incoming handshake: %v", err)
+		return
+	}
+	defer release()
 	remotePeer := s.Conn().RemotePeer()
 	log.Printf("🤝 Incoming handshake stream from %s", remotePeer)
 
@@ -123,7 +128,7 @@ func HandleIncomingHandshake(ctx context.Context, h host.Host, s network.Stream,
 
 func PushHandshake(ctx context.Context, h host.Host, pid peer.ID, localMode string, localVirtualIP string, localSubnets []string, routingTable *RoutingTable, tunIfce TunInterface, caPubKey *mldsa87.PublicKey, localSignature []byte, disableIPAuth bool) {
 	log.Printf("🤝 Sending routing handshake to peer %s", pid)
-	handshakeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	handshakeCtx, cancel := context.WithTimeout(ctx, handshakeTimeout)
 	defer cancel()
 
 	transientCtx := network.WithAllowLimitedConn(handshakeCtx, "vpn-handshake")
@@ -133,6 +138,12 @@ func PushHandshake(ctx context.Context, h host.Host, pid peer.ID, localMode stri
 		return
 	}
 	defer s.Close()
+	release, err := boundHandshake(handshakeCtx, s)
+	if err != nil {
+		log.Printf("Failed to bound outgoing handshake: %v", err)
+		return
+	}
+	defer release()
 
 	encoder := json.NewEncoder(s)
 	decoder := json.NewDecoder(s)

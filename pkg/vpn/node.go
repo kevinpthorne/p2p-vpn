@@ -226,7 +226,11 @@ func (d *Node) Start(parentCtx context.Context) (startErr error) {
 			remotePeer := s.Conn().RemotePeer()
 			log.Printf("📥 Incoming tunnel data stream established from %s", remotePeer)
 
-			d.RoutingTable.SetStream(remotePeer, s)
+			if !d.RoutingTable.SetStream(remotePeer, s) {
+				return
+			}
+			release := cancelStreamOnDone(d.ctx, s)
+			defer release()
 			defer s.Close()
 			defer d.RoutingTable.ClearStreamIfMatches(remotePeer, s)
 
@@ -440,6 +444,10 @@ func (d *Node) Start(parentCtx context.Context) (startErr error) {
 	}
 
 	// 14. Background lifecycle manager
+	if d.Config.Mode == "endpoint" {
+		d.run(d.watchNetworkResume)
+		d.run(d.maintainBootstrapPeers)
+	}
 	go func() {
 		<-d.ctx.Done()
 		d.Stop() // Ensure cleanup is called when context is cancelled
@@ -456,14 +464,16 @@ func (d *Node) Stop() error {
 		if d.cancel != nil {
 			d.cancel()
 		}
+		// Abort network I/O before route/native teardown, which may itself
+		// need to wait for a platform callback or a stream handler to finish.
+		if d.RoutingTable != nil {
+			d.stopErr = errors.Join(d.stopErr, d.RoutingTable.Close())
+		}
 		if d.RoutingTable != nil {
 			d.stopErr = errors.Join(d.stopErr, d.RoutingTable.CloseRoutes(d.Tun))
 		}
 		if d.Tun != nil {
 			d.stopErr = errors.Join(d.stopErr, d.Tun.Close())
-		}
-		if d.RoutingTable != nil {
-			d.stopErr = errors.Join(d.stopErr, d.RoutingTable.Close())
 		}
 		if d.DHT != nil {
 			d.stopErr = errors.Join(d.stopErr, d.DHT.Close())
