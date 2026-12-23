@@ -58,6 +58,10 @@ func setupTestNode(
 	var tunIfce TunInterface
 	var mockTun *MockTun
 	if mode == "endpoint" {
+		rt.inboundPolicy, err = newInboundPolicy(virtualIP, advertiseSubnets)
+		if err != nil {
+			t.Fatal(err)
+		}
 		mockTun = NewMockTun("test-tun-" + h.ID().String()).(*MockTun)
 		tunIfce = mockTun
 	}
@@ -76,15 +80,7 @@ func setupTestNode(
 			rt.SetStream(remotePeer, s)
 			defer s.Close()
 			defer rt.ClearStreamIfMatches(remotePeer, s)
-			for {
-				packet, err := ReadFrame(s, nil, nil)
-				if err != nil {
-					break
-				}
-				if _, err := mockTun.Write(packet); err != nil {
-					break
-				}
-			}
+			rt.readTunnelPackets(s, nil, mockTun, nil)
 		})
 	}
 

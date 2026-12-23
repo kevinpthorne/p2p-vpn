@@ -25,6 +25,26 @@ reconnect selects a new underlay. No automatic network handover is performed.
 Gateway forwarding, firewall permission, and NAT/upstream return routes remain
 administrator responsibilities; the VPN does not configure them automatically.
 
+## Inbound destination enforcement
+
+Every endpoint checks received tunnel packets before writing them to TUN, on both
+incoming streams and replies over outgoing streams. Only valid IPv4 packets for
+the endpoint's exact mesh virtual IP or its own `Advertise` subnets are allowed.
+The prefix in `TunIP` configures the interface; it does not grant access to the
+whole mesh subnet. An empty `Advertise` allows only the endpoint's mesh IP.
+
+For example, `-advertise 172.24.1.80/28` permits destinations in
+`172.24.1.80–172.24.1.95`; it does not permit `172.24.1.100`. Use `/32` to expose a
+single LAN address. A peer changing its routes or tunnel implementation cannot
+expand the receiving endpoint's configured destination ranges. Remote route
+advertisements, `IgnoredSubnets`, and `AcceptExitNode` do not expand this policy.
+An endpoint explicitly advertising `0.0.0.0/0` permits all IPv4 destinations.
+
+Invalid local IPv4 addresses or advertised subnets fail endpoint startup.
+Malformed packets, IPv6 packets, and IPv4 source-routing options are rejected.
+This is destination filtering, not a per-peer or per-service ACL; host firewall
+rules still govern ports, forwarding, and any destination rewrites after TUN.
+
 ---
 
 ## The Root Cause: UDP Wildcard Bind & Route Selection
