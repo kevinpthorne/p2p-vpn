@@ -494,15 +494,7 @@ func (rt *RoutingTable) peerWorkerLoop(ctx context.Context, pid peer.ID, q chan 
 					defer stream.Close()
 					defer rt.ClearStreamIfMatches(pid, stream)
 					log.Printf("📥 Reader loop started on outbound tunnel stream to %s", pid)
-					for {
-						packet, err := ReadFrame(stream, dataKey, rxBytes)
-						if err != nil {
-							break
-						}
-						if _, err := tunIfce.Write(packet); err != nil {
-							log.Printf("⚠️ Failed to inject packet to TUN interface: %v", err)
-						}
-					}
+					rt.readTunnelPackets(stream, dataKey, tunIfce, rxBytes)
 					log.Printf("❌ Reader loop stopped on outbound tunnel stream to %s", pid)
 				})
 			}
@@ -542,6 +534,9 @@ type PeerRoutes struct {
 }
 
 type RoutingTable struct {
+	// Immutable after startup; the zero policy denies all inbound packets.
+	inboundPolicy inboundPolicy
+
 	Mu            sync.RWMutex
 	PeerInfo      map[peer.ID]*PeerRoutes
 	ipToPeer      map[netip.Addr]peer.ID

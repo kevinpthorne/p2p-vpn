@@ -63,6 +63,21 @@ func (d *Node) Start(parentCtx context.Context) (startErr error) {
 		return err
 	}
 	d.RoutingTable = NewRoutingTable()
+	var advertisedSubnets []string
+	for _, subnet := range strings.Split(d.Config.Advertise, ",") {
+		if subnet = strings.TrimSpace(subnet); subnet != "" {
+			advertisedSubnets = append(advertisedSubnets, subnet)
+		}
+	}
+	if d.Config.Mode == "endpoint" {
+		d.RoutingTable.inboundPolicy, err = newInboundPolicy(d.Config.TunIP, advertisedSubnets)
+		if err != nil {
+			return fmt.Errorf("configure inbound tunnel policy: %w", err)
+		}
+		if len(advertisedSubnets) == 0 {
+			log.Println("Client Endpoint Mode: advertising mesh Virtual IP only (no subnet routes advertised)")
+		}
+	}
 	if err := d.RoutingTable.SetRouteFilter(d.Config.IgnoredSubnets, d.Config.AcceptExitNode); err != nil {
 		return err
 	}
@@ -104,19 +119,6 @@ func (d *Node) Start(parentCtx context.Context) (startErr error) {
 			return fmt.Errorf("failed to configure TUN interface: %v", err)
 		}
 		log.Printf("✅ TUN Interface %s configured with IP/CIDR %s", d.Tun.Name(), d.Config.TunIP)
-	}
-
-	var advertisedSubnets []string
-	if d.Config.Advertise != "" {
-		for _, s := range strings.Split(d.Config.Advertise, ",") {
-			trimmed := strings.TrimSpace(s)
-			if trimmed != "" {
-				advertisedSubnets = append(advertisedSubnets, trimmed)
-			}
-		}
-	}
-	if d.Config.Mode == "endpoint" && len(advertisedSubnets) == 0 {
-		log.Println("Client Endpoint Mode: advertising mesh Virtual IP only (no subnet routes advertised)")
 	}
 
 	// 7. Allowed Peers
@@ -230,17 +232,7 @@ func (d *Node) Start(parentCtx context.Context) (startErr error) {
 			defer s.Close()
 			defer d.RoutingTable.ClearStreamIfMatches(remotePeer, s)
 
-			for {
-				packet, err := ReadFrame(s, dataKey, &d.RxBytes)
-				if err != nil {
-					break
-				}
-				if d.Tun != nil {
-					if _, err := d.Tun.Write(packet); err != nil {
-						log.Printf("⚠️ Failed to inject packet to TUN interface: %v", err)
-					}
-				}
-			}
+			d.RoutingTable.readTunnelPackets(s, dataKey, d.Tun, &d.RxBytes)
 			log.Printf("❌ Incoming tunnel data stream closed from %s", remotePeer)
 		})
 	}
