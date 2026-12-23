@@ -142,6 +142,8 @@ in {
         
         Restart = "always";
         RestartSec = "5s";
+        TimeoutStopSec = "30s";
+        SendSIGKILL = true;
         
         # P2P-VPN modifies the network interfaces and routing tables natively
         CapabilityBoundingSet = [ "CAP_NET_ADMIN" ];

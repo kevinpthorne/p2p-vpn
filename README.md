@@ -472,6 +472,15 @@ host build cannot prove Android's interface permissions or multicast routing.
 
 ## Known Issues & Limitations
 
+### Suspend and VM pause recovery
+
+Endpoints rebuild peer connections and routes after detecting a wall-clock gap
+longer than thirty seconds. Established handshake I/O and tunnel writes are
+bounded, and cancellation aborts tunnel I/O before shutdown. See the
+[suspend recovery guide](docs/suspend_recovery.md) for timing, service upgrades,
+diagnostic limits, and the need for a full reconnect when the pinned underlay
+interface or IPv4 address changes.
+
 ### UDP Subnet Routing Source IP Mismatch
 When routing UDP traffic targeting the VPN host/pod itself via its physical IP address (e.g. `iperf3 -c <physical-ip> -u`), the client receives reply packets with the virtual VPN IP as the source address instead of the physical IP due to the wildcard socket bind. This causes the client to reject the packets.
 
