@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"os"
@@ -38,6 +39,7 @@ type Node struct {
 	stopping     bool
 	workers      sync.WaitGroup
 	holePunch    holePunchTracker
+	masquerade   io.Closer
 }
 
 func NewNode(cfg NodeConfig) *Node {
@@ -55,6 +57,10 @@ func (d *Node) Start(parentCtx context.Context) (startErr error) {
 		}
 	}()
 	if err := d.ctx.Err(); err != nil {
+		return err
+	}
+	masqueradePrefixes, err := validateMasqueradeConfig(d.Config)
+	if err != nil {
 		return err
 	}
 	log.Printf("🚀 Starting VPN node in %s mode", d.Config.Mode)
@@ -103,6 +109,14 @@ func (d *Node) Start(parentCtx context.Context) (startErr error) {
 
 		if err := d.Tun.Configure(d.Config.TunIP); err != nil {
 			return fmt.Errorf("failed to configure TUN interface: %v", err)
+		}
+		if d.Config.Masquerade {
+			masquerade, err := installNodeMasquerade(d.Tun.Name(), masqueradePrefixes)
+			if err != nil {
+				return err
+			}
+			d.masquerade = masquerade
+			log.Printf("IPv4 masquerade enabled for TUN %s to %d advertised subnet(s); forwarding and firewall policy are unchanged", d.Tun.Name(), len(masqueradePrefixes))
 		}
 		log.Printf("✅ TUN Interface %s configured with IP/CIDR %s", d.Tun.Name(), d.Config.TunIP)
 	}
@@ -465,6 +479,9 @@ func (d *Node) Stop() error {
 		}
 		if d.RoutingTable != nil {
 			d.stopErr = errors.Join(d.stopErr, d.RoutingTable.CloseRoutes(d.Tun))
+		}
+		if d.masquerade != nil {
+			d.stopErr = errors.Join(d.stopErr, d.masquerade.Close())
 		}
 		if d.Tun != nil {
 			d.stopErr = errors.Join(d.stopErr, d.Tun.Close())

@@ -57,6 +57,7 @@ func main() {
 	dataKeyPathFlag := flag.String("datakey", getEnv("P2P_VPN_DATAKEY", ""), "Path to hex-encoded 32-byte AES data key file")
 	tunIPFlag := flag.String("tun-ip", getEnv("P2P_VPN_TUN_IP", ""), "Virtual TUN interface IP/CIDR (e.g. 10.200.0.1/24)")
 	advertiseFlag := flag.String("advertise", getEnv("P2P_VPN_ADVERTISE", ""), "Comma-separated subnets to advertise (e.g. 10.100.1.0/24)")
+	masqueradeFlag := flag.Bool("masquerade", getEnvBool("P2P_VPN_MASQUERADE", false), "Masquerade VPN-forwarded traffic to advertised IPv4 subnets (Linux endpoints only; does not enable IP forwarding)")
 	extDNSFlag := flag.String("ext-dns", getEnv("P2P_VPN_EXT_DNS", ""), "External DNS name to advertise in logs (e.g. relay.example.org)")
 	dryRunFlag := flag.Bool("dry-run", getEnvBool("P2P_VPN_DRY_RUN", false), "Run with dry-run/mock TUN interface")
 	allowedPeersFlag := flag.String("allowed-peers", getEnv("P2P_VPN_ALLOWED_PEERS", ""), "Path to file containing allowed Peer IDs (one per line) for Connection Gater")
@@ -292,6 +293,7 @@ func main() {
 		Port:                       finalPort,
 		TunIP:                      *tunIPFlag,
 		Advertise:                  *advertiseFlag,
+		Masquerade:                 *masqueradeFlag,
 		RelayMaxReservations:       *relayMaxResFlag,
 		RelayMaxReservationsPerIP:  *relayMaxResPerIPFlag,
 		RelayMaxReservationsPerASN: *relayMaxResPerASNFlag,
@@ -319,6 +321,7 @@ func main() {
 		Port:                       finalPort,
 		TunIP:                      *tunIPFlag,
 		Advertise:                  *advertiseFlag,
+		Masquerade:                 *masqueradeFlag,
 		RelayMaxReservations:       *relayMaxResFlag,
 		RelayMaxReservationsPerIP:  *relayMaxResPerIPFlag,
 		RelayMaxReservationsPerASN: *relayMaxResPerASNFlag,

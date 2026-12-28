@@ -17,7 +17,7 @@
       let
         pkgs = import nixpkgs { inherit system; };
 
-        version = "1.1.0";
+        version = "1.2.0";
 
         # Only Go sources, embedded dashboard assets, and local module replacements
         # belong in the daemon source closure. Native SDKs/builds and private local
@@ -55,7 +55,7 @@
           version = version;
           src = goSource;
           subPackages = [ "cmd/p2p-vpn" ];
-          vendorHash = "sha256-GSK1aCmj6jX7T//mubZV6A57JdnfCje41XK+a2Sfuwk=";
+          vendorHash = "sha256-WjikZ9HaAOSxNtjmnWcb0M0FmdWUHpQpCE+g++cgj24=";
           ldflags = [
             "-s"
             "-w"

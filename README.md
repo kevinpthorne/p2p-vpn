@@ -65,6 +65,12 @@ live local warnings from `/api/status.warnings`; enabling forwarding clears the
 warning without reconnecting. VIP-only clients, dry runs, custom packet adapters,
 and unsupported platforms do not receive a fabricated forwarding failure.
 
+Subnet gateways can opt into Linux IPv4 SNAT with `-masquerade` (profile JSON
+`masquerade`, or the gateway checkbox). It is off by default and does not enable
+forwarding or permit traffic through a firewall. Use it only when the advertised
+LAN lacks a return route; keep source-preserving FRR/Cilium deployments off.
+See [gateway NAT scope and cleanup](docs/subnet_routing.md#optional-gateway-masquerading).
+
 Peer status separates live `connection_type` (`direct`, `relayed`, `disconnected`)
 from observed `hole_punch` state (`not_attempted`, `attempting`, `succeeded`,
 `failed`). A failed hole punch can retain a working relay connection. These are
@@ -236,6 +242,25 @@ When building via Nix, tests are automatically run inside the Nix build sandbox:
 ```bash
 nix build .#p2p-vpn
 ```
+
+### Linux gateway masquerading
+
+Run the opt-in kernel-networking test without Kubernetes:
+
+```sh
+P2PVPN_TEST_ARTIFACTS="$PWD/.build/masquerade-evidence" \
+  go test -tags=integration ./integration/frrcilium \
+    -run '^TestGatewayMasquerade$' -count=1 -timeout=15m -v
+```
+
+Requires Go and Docker with a Linux engine; Helm, kubectl and kind are not needed.
+The test builds the current source and creates isolated client, gateway, backend
+and non-VPN source namespaces with bridge SNAT disabled. It proves the missing
+return path with an original-source SYN capture, then checks HTTP/UDP source
+translation only for VPN ingress. Graceful stop, reconnect and failed-startup
+rollback must remove owned nftables rules while preserving a foreign table.
+Owned containers, networks, volumes and the private test image are removed by
+`t.Cleanup`, including on failure. No host forwarding setting is modified.
 
 ### FRR/BGP between two Cilium clusters
 
@@ -436,6 +461,7 @@ All parameters can be configured using environment variables (especially useful 
 | `-datakey` | `P2P_VPN_DATAKEY` | `""` | Path to the hex key file for GCM |
 | `-tun-ip` | `P2P_VPN_TUN_IP` | `""` | Virtual subnet IP/CIDR for the TUN interface |
 | `-advertise` | `P2P_VPN_ADVERTISE` | `""` | Comma-separated list of subnets to route |
+| `-masquerade` | `P2P_VPN_MASQUERADE` | `false` | Opt-in native Linux SNAT from the VPN TUN toward advertised IPv4 subnets; does not enable forwarding |
 | `-allowed-peers` | `P2P_VPN_ALLOWED_PEERS` | `""` | Path to file containing allowed Peer IDs (one per line) |
 | `-ca-key` | `P2P_VPN_CA_KEY` | `""` | Path to PEM-encoded CA public key file |
 | `-node-sig` | `P2P_VPN_NODE_SIG` | `""` | Path to PEM-encoded node signature file |

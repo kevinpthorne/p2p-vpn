@@ -191,3 +191,16 @@ func TestIOSSnapshotPinsIdentityCredentialsAndRuntimeRoot(t *testing.T) {
 		t.Fatal(w.Body.String())
 	}
 }
+
+func TestIOSSnapshotRejectsLinuxGatewayMasquerading(t *testing.T) {
+	management := mobileTestEngine(t, &testCallback{})
+	p := basicProfile()
+	p.DryRun, p.Masquerade, p.Advertise = false, true, "172.24.1.0/24"
+	p = saveProfile(t, management, p)
+	if descriptor, err := management.PrepareIOSProfile(p.ID); err == nil || descriptor != "" {
+		t.Fatalf("Linux-only gateway profile produced an iOS snapshot: %s %v", descriptor, err)
+	}
+	if _, err := os.Stat(filepath.Join(management.root, "ios-sessions")); !os.IsNotExist(err) {
+		t.Fatalf("unsupported gateway profile created snapshot storage: %v", err)
+	}
+}

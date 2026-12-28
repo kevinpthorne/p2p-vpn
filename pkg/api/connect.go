@@ -52,6 +52,7 @@ func configForProfile(profile Profile) vpn.NodeConfig {
 		Port:                       profile.Port,
 		TunIP:                      profile.TunIP,
 		Advertise:                  profile.Advertise,
+		Masquerade:                 profile.Masquerade,
 		RelayMaxReservations:       profile.RelayMaxReservations,
 		RelayMaxReservationsPerIP:  profile.RelayMaxReservationsPerIP,
 		RelayMaxReservationsPerASN: profile.RelayMaxReservationsPerASN,

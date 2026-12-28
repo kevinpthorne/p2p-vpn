@@ -1,3 +1,6 @@
+{{- if and .Values.masquerade (or (ne .Values.mode "endpoint") .Values.dryRun (not .Values.advertise)) }}
+{{- fail "masquerade requires endpoint mode, dryRun=false, and advertised IPv4 subnets" }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -33,6 +36,8 @@ spec:
               value: {{ .Values.cluster | quote }}
             - name: P2P_VPN_DRY_RUN
               value: {{ .Values.dryRun | quote }}
+            - name: P2P_VPN_MASQUERADE
+              value: {{ .Values.masquerade | quote }}
             {{- if .Values.relayMultiaddrs }}
             - name: P2P_VPN_RELAYS
               {{- if kindIs "slice" .Values.relayMultiaddrs }}

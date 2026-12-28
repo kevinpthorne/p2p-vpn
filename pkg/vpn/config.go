@@ -14,6 +14,7 @@ type NodeConfig struct {
 	AutoRelayBootDelay         int
 	AutoRelayMinCandidates     int
 	DryRun                     bool
+	Masquerade                 bool   // Opt-in native Linux NAT for TUN ingress to advertised IPv4 subnets.
 	DataDir                    string // Optional instance-scoped root; empty uses SetDataDir.
 	IdentityPath               string
 	CaKeyPath                  string

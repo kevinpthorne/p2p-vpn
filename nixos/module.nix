@@ -54,6 +54,12 @@ in {
       description = "Comma-separated list of subnets to route (Option C shared subnet mode).";
     };
 
+    masquerade = mkOption {
+      type = types.bool;
+      default = false;
+      description = "Masquerade traffic entering the VPN TUN toward advertised IPv4 subnets. Linux endpoints only; does not enable IP forwarding. Leave disabled for source-preserving routed deployments.";
+    };
+
     dataKeyPath = mkOption {
       type = types.nullOr types.path;
       default = null;
@@ -98,6 +104,10 @@ in {
         assertion = cfg.mode == "relay" -> (cfg.tunIp == "" && cfg.relays == []);
         message = "services.p2p-vpn: 'tunIp' and 'relays' should not be set when using relay mode.";
       }
+      {
+        assertion = cfg.masquerade -> (cfg.mode == "endpoint" && cfg.advertise != "");
+        message = "services.p2p-vpn: 'masquerade' requires endpoint mode and advertised IPv4 subnets.";
+      }
     ];
 
     environment.etc = mkMerge [
@@ -135,6 +145,7 @@ in {
             ++ optionals (cfg.relays != []) [ "-relays" (concatStringsSep "," cfg.relays) ]
             ++ optionals (cfg.extDns != "") [ "-ext-dns" cfg.extDns ]
             ++ optionals (cfg.advertise != "") [ "-advertise" cfg.advertise ]
+            ++ optionals cfg.masquerade [ "-masquerade" ]
             ++ optionals (cfg.caKey != null) [ "-ca-key" "/etc/p2p-vpn/ca.pub" ]
             ++ optionals (cfg.nodeSig != null) [ "-node-sig" "/etc/p2p-vpn/node.sig" ]
             ++ optionals (cfg.allowedPeers != null) [ "-allowed-peers" "/etc/p2p-vpn/whitelist.txt" ];

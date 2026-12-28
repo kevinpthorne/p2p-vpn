@@ -101,6 +101,7 @@ func (s *Server) localStatus() (map[string]interface{}, error) {
 		"mode": profile.Mode, "uptime_seconds": uptime, "down_speed_bps": downSpeed,
 		"up_speed_bps": upSpeed, "endpoints": endpoints, "relays": relays,
 		"accept_exit_node": profile.AcceptExitNode, "ignored_subnets": append([]string{}, profile.IgnoredSubnets...),
+		"masquerade": profile.Masquerade,
 		"session_id": session, "profile_revision": revision,
 		"warnings": warnings,
 	}, nil

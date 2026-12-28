@@ -45,6 +45,7 @@ type lab struct {
 	root, repo, id, network, image, relay, volume, kind, arch, artifacts string
 	env, secrets                                                         []string
 	clusters                                                             []*cluster
+	containers, networks                                                 []string
 }
 
 func newLab(t *testing.T) *lab {
@@ -106,6 +107,12 @@ func newLab(t *testing.T) *lab {
 		}
 		for _, name := range []string{l.relay, l.relay + "-init"} {
 			clean(8*time.Second, "docker", "rm", "-f", name)
+		}
+		for _, name := range l.containers {
+			clean(8*time.Second, "docker", "rm", "-f", name)
+		}
+		for _, name := range l.networks {
+			clean(8*time.Second, "docker", "network", "rm", name)
 		}
 		clean(8*time.Second, "docker", "volume", "rm", l.volume)
 		clean(8*time.Second, "docker", "network", "rm", l.network)
@@ -261,7 +268,29 @@ func (l *lab) poll(label string, timeout time.Duration, condition func() (bool, 
 }
 
 func (l *lab) prerequisites() {
-	for _, name := range []string{"docker", "kubectl", "helm", "go"} {
+	l.dockerPrerequisites()
+	for _, name := range []string{"kubectl", "helm"} {
+		if _, err := exec.LookPath(name); err != nil {
+			l.t.Fatalf("integration prerequisite %s: %v", name, err)
+		}
+	}
+	bin := filepath.Join(l.root, "bin")
+	if err := os.MkdirAll(bin, 0700); err != nil {
+		l.t.Fatal(err)
+	}
+	l.env = append(l.env, "GOBIN="+bin)
+	l.run(4*time.Minute, nil, "go", "install", "sigs.k8s.io/kind@v0.30.0")
+	l.kind = filepath.Join(bin, "kind")
+	if runtime.GOOS == "windows" {
+		l.kind += ".exe"
+	}
+	l.save("versions.txt", append(l.run(20*time.Second, nil, l.kind, "version"), []byte("\nnode="+nodeImage+"\ncilium=1.18.3\nfrr="+frrImage+"\narch="+l.arch+"\n")...))
+	l.save("kubectl-version.json", l.run(20*time.Second, nil, "kubectl", "version", "--client", "-o", "json"))
+	l.save("helm-version.txt", l.run(20*time.Second, nil, "helm", "version", "--short"))
+}
+
+func (l *lab) dockerPrerequisites() {
+	for _, name := range []string{"docker", "go"} {
 		if _, err := exec.LookPath(name); err != nil {
 			l.t.Fatalf("integration prerequisite %s: %v", name, err)
 		}
@@ -281,32 +310,23 @@ func (l *lab) prerequisites() {
 	default:
 		l.t.Fatalf("unsupported Docker architecture %q", info.Architecture)
 	}
-	bin := filepath.Join(l.root, "bin")
-	if err := os.MkdirAll(bin, 0700); err != nil {
-		l.t.Fatal(err)
-	}
-	l.env = append(l.env, "GOBIN="+bin)
-	l.run(4*time.Minute, nil, "go", "install", "sigs.k8s.io/kind@v0.30.0")
-	l.kind = filepath.Join(bin, "kind")
-	if runtime.GOOS == "windows" {
-		l.kind += ".exe"
-	}
-	l.save("versions.txt", append(l.run(20*time.Second, nil, l.kind, "version"), []byte("\nnode="+nodeImage+"\ncilium=1.18.3\nfrr="+frrImage+"\narch="+l.arch+"\n")...))
 	l.save("docker-version.json", l.run(20*time.Second, nil, "docker", "version", "--format", "{{json .}}"))
-	l.save("kubectl-version.json", l.run(20*time.Second, nil, "kubectl", "version", "--client", "-o", "json"))
-	l.save("helm-version.txt", l.run(20*time.Second, nil, "helm", "version", "--short"))
 	l.save("go-version.txt", l.run(20*time.Second, nil, "go", "version"))
 }
-func (l *lab) build() {
+func (l *lab) buildVPNImage() {
 	imageDir := filepath.Join(l.root, "testdata/image")
 	old := l.env
 	l.env = append(append([]string{}, old...), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+l.arch)
 	l.run(5*time.Minute, nil, "go", "build", "-o", filepath.Join(imageDir, "p2p-vpn"), "./cmd/p2p-vpn")
 	l.env = old
 	l.run(4*time.Minute, nil, "docker", "build", "--platform", "linux/"+l.arch, "--label", "p2pvpn.test.run="+l.id, "-t", l.image, imageDir)
+	l.save("vpn-image-id.txt", l.run(20*time.Second, nil, "docker", "image", "inspect", l.image, "--format", "{{.Id}}"))
+}
+
+func (l *lab) build() {
+	l.buildVPNImage()
 	l.run(3*time.Minute, nil, "docker", "pull", "--platform", "linux/"+l.arch, frrImage)
 	l.save("frr-image-digests.json", l.run(20*time.Second, nil, "docker", "image", "inspect", frrImage, "--format", "{{json .RepoDigests}}"))
-	l.save("vpn-image-id.txt", l.run(20*time.Second, nil, "docker", "image", "inspect", l.image, "--format", "{{.Id}}"))
 }
 func (l *lab) importImages(c *cluster) {
 	ctx, cancel := context.WithTimeout(l.ctx, 3*time.Minute)

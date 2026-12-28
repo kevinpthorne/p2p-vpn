@@ -159,6 +159,9 @@ func validateSnapshotProfile(p api.Profile) error {
 	if p.Mode != "endpoint" {
 		return errors.New("native packet tunnels require endpoint mode")
 	}
+	if p.Masquerade {
+		return errors.New("native packet tunnels do not support Linux gateway masquerading")
+	}
 	if p.IdentityPath != "" || p.CaKeyPath != "" || p.AllowedPeersPath != "" || p.ExtDNS != "" {
 		return errors.New("snapshot contains host paths")
 	}
@@ -301,6 +304,7 @@ func nodeConfig(p api.Profile) vpn.NodeConfig {
 	return vpn.NodeConfig{
 		Mode: p.Mode, ClusterID: p.ClusterID, Port: p.Port, TunIP: p.TunIP,
 		Advertise: p.Advertise, DryRun: p.DryRun, IdentityPath: p.IdentityPath,
+		Masquerade:         p.Masquerade,
 		IdentityKeyContent: p.IdentityKeyContent, CaKeyContent: p.CaKeyContent,
 		NodeSigContent: p.NodeSigContent, DataKeyContent: p.DataKey,
 		IgnoredSubnets: append([]string(nil), p.IgnoredSubnets...), AcceptExitNode: p.AcceptExitNode,

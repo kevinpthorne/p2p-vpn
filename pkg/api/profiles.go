@@ -33,6 +33,7 @@ type Profile struct {
 	DryRun                     bool     `json:"dry_run"`
 	TunIP                      string   `json:"tun_ip"`
 	Advertise                  string   `json:"advertise"`
+	Masquerade                 bool     `json:"masquerade,omitempty"`
 	DataKey                    string   `json:"data_key"`
 	IdentityPath               string   `json:"identity_path"`
 	CaKeyPath                  string   `json:"ca_key_path"`
@@ -274,6 +275,9 @@ func (s *Server) validateProfile(p *Profile) error {
 			return err
 		}
 		p.Advertise = strings.Join(values, ",")
+	}
+	if p.Masquerade && (p.Mode != "endpoint" || p.DryRun || p.Advertise == "") {
+		return errors.New("masquerading requires endpoint mode, a real Linux TUN, and advertised IPv4 subnets")
 	}
 	var err error
 	p.IgnoredSubnets, err = canonicalProfileCIDRs(p.IgnoredSubnets)

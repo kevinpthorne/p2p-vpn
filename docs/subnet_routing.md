@@ -22,8 +22,9 @@ selection happens before TUN setup; TCP listeners/dials, QUIC, and DNS use
 protected sockets. Exit activation fails if the selected underlay is unusable;
 reconnect selects a new underlay. No automatic network handover is performed.
 
-Gateway forwarding, firewall permission, and NAT/upstream return routes remain
-administrator responsibilities; the VPN does not configure them automatically.
+Forwarding, firewall permission, and upstream return routes remain administrator
+responsibilities. The VPN leaves NAT unchanged unless masquerading is explicitly
+enabled.
 
 ## Gateway and transport diagnostics
 
@@ -49,6 +50,42 @@ The UI shows observed failures and their errors while a relay can remain
 connected; a current direct connection takes precedence. Failure state is
 cleared when the final peer connection closes or the node stops.
 
+## Optional gateway masquerading
+
+For a simple LAN whose hosts have no route back to VPN client addresses, enable
+`-masquerade` / `P2P_VPN_MASQUERADE=true` on the advertising Linux gateway.
+The dashboard gateway checkbox and profile JSON `"masquerade": true` select the
+same setting; changes to a running profile apply on reconnect. The NixOS option
+is `services.p2p-vpn.masquerade`; this repository's Helm value is `masquerade`.
+All default to false.
+
+The gateway installs one native IPv4 nftables MASQUERADE rule per canonical
+advertised CIDR. A packet must enter the actual VPN TUN, leave a different
+interface, and target an advertised destination. The routing table chooses the
+egress interface and its source address. Locally originated underlay connections,
+non-TUN ingress and host-local input are not masqueraded by these rules.
+Forwarded sources need not belong to the mesh VIP subnet.
+
+This requires a real native Linux TUN, `CAP_NET_ADMIN`, and kernel nftables IPv4
+NAT support. Neither an `iptables` nor an `nft` executable is required. Relay mode,
+dry runs, custom/native-mobile adapters, IPv6 advertisements, empty advertisements
+and unsupported platforms fail explicitly when the setting is enabled.
+It does **not** enable IP forwarding, change filtering policy, add return routes,
+configure VXLAN, or fix the host-local UDP wildcard-bind issue below.
+
+Rules live in a uniquely named private table. Graceful stop and failed startup
+remove only ownership-proven rules and empty owned containers. Externally changed
+or recreated state is preserved and cleanup errors are returned. Rules match the
+TUN's interface index rather than its reusable name: a forced kill can leave an
+inactive private table behind, but creating another `tun0` does not reactivate
+that table. Remove orphaned tables administratively. Existing conntrack
+translations are not globally flushed when rules are removed.
+
+Masquerading hides original source addresses and is normally unnecessary when
+return routes already exist, including routed FRR/Cilium designs. Leave it off
+for the source-preserving VXLAN/BGP verification.
+
+
 ## VXLAN, FRR and Cilium deployments
 
 The VPN TUN carries IPv4 packets, not Ethernet frames. VXLAN can run over mesh
@@ -63,10 +100,10 @@ EVPN reachability according to the deployment's design.
   sidecars share the Pod network namespace, not the node's namespace.
   `hostNetwork: true` changes that boundary. Configure sysctls through the
   cluster's permitted mechanisms; the VPN does not bypass admission policy.
-- The VPN does not install NAT, configure VXLAN/FRR/Cilium, or take over
-  externally managed routes. Existing route-ownership/conflict checks remain in
-  force. Do not assume NAT is needed or apply the workaround rules below
-  indiscriminately to a routed or EVPN design.
+- The VPN does not configure VXLAN/FRR/Cilium or take over externally managed
+  routes. NAT remains off unless explicitly enabled. Existing route-ownership
+  checks remain in force; do not apply masquerading indiscriminately to routed
+  or EVPN designs.
 - Account for VXLAN and any nested Cilium encapsulation when setting and testing
   the inner MTU. VPN connectivity alone does not establish BGP/EVPN convergence,
   cross-cluster policy, service discovery or Cilium ClusterMesh configuration.
@@ -99,12 +136,12 @@ The VPN gateway must be allowed to forward packets between the virtual `tun0` in
 sudo sysctl -w net.ipv4.ip_forward=1
 ```
 
-### 2. Configure MASQUERADE (SNAT) for other Subnet Hosts
-If you want the VPN client to reach other hosts in the physical subnet (e.g., `172.31.34.100`), the reply packets must route back through the VPN gateway. The easiest way is to masquerade the client's virtual IP as the gateway's physical IP:
-```bash
-sudo iptables -t nat -A POSTROUTING -s 10.200.0.0/24 -o eth0 -j MASQUERADE
-```
-*(Replace `eth0` with your active physical network interface).*
+### 2. Optional MASQUERADE (SNAT) for other subnet hosts
+
+If the destination LAN has no return route to client addresses, add
+`-masquerade` to the existing gateway command, alongside its explicit
+`-advertise` CIDRs. See the [scope and prerequisites above](#optional-gateway-masquerading).
+Do not install a second broad POSTROUTING rule on top of the managed rules.
 
 ### 3. Configure DNAT for the VPN Host itself
 To fix the UDP wildcard reply issue for services running *on the VPN host itself*, rewrite incoming packets destined to the physical IP to the virtual IP before they reach the application. The kernel's NAT engine will then automatically rewrite the reply's Source IP back to the physical IP.
@@ -117,37 +154,15 @@ sudo iptables -t nat -A PREROUTING -i tun0 -d 172.31.34.205 -j DNAT --to-destina
 
 ## Running inside a Kubernetes Pod
 
-If the VPN daemon runs inside a Kubernetes Pod as a gateway, you can apply these rules in one of the following ways:
+For an advertised-subnet Linux gateway, the Pod needs access to `/dev/net/tun`
+and the networking capabilities required by the daemon. Select masquerading
+explicitly through the chart/environment or CLI rather than installing duplicate
+SNAT rules in an entrypoint. The static daemon image does not contain a shell or
+firewall executables.
 
-### Option A: Using an Entrypoint Script / Container Capabilities
-To run `iptables` inside a container, the Pod must be granted the `NET_ADMIN` capability.
+Sidecars and init containers in a regular Pod share the Pod's network namespace,
+not the host's. A `hostNetwork` Pod uses the node namespace. Forwarding sysctls
+must be configured through the cluster's permitted mechanisms; `NET_ADMIN`
+does not guarantee writable sysctls. Do not change node-wide settings blindly.
+The host-local UDP DNAT workaround above remains separate and externally managed.
 
-1. **Pod Configuration (`deployment.yaml`):**
-   ```yaml
-   securityContext:
-     capabilities:
-       add:
-         - NET_ADMIN
-   ```
-2. **Container Entrypoint Script:**
-   You can wrap the daemon startup in a script that detects the environment and runs the rules:
-   ```bash
-   #!/bin/sh
-   # Enable IP Forwarding
-   sysctl -w net.ipv4.ip_forward=1
-
-   # Detect physical interface and IP (example targeting eth0)
-   PHYS_INTF="eth0"
-   PHYS_IP=$(ip -4 addr show dev "$PHYS_INTF" | grep -oP '(?<=inet\s)\d+(\.\d+){3}')
-   VIRT_IP="10.200.0.2"
-
-   # Apply NAT Rules
-   iptables -t nat -A POSTROUTING -s 10.200.0.0/24 -o "$PHYS_INTF" -j MASQUERADE
-   iptables -t nat -A PREROUTING -i tun0 -d "$PHYS_IP" -j DNAT --to-destination "$VIRT_IP"
-
-   # Start VPN Daemon
-   exec ./p2p-vpn "$@"
-   ```
-
-### Option B: Using an Init Container
-An init container in a regular Pod shares that Pod's network namespace, so its forwarding setting applies there, not to the host namespace. A `hostNetwork` Pod uses the host namespace. Any sysctl changes need the cluster's admission and security policy to permit them; `NET_ADMIN` alone does not guarantee writable sysctls.

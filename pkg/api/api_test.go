@@ -298,6 +298,11 @@ func TestProfilesRejectMalformedAndSenderPaths(t *testing.T) {
 		{"CIDR", func(p *Profile) { p.IgnoredSubnets = []string{"not a CIDR"} }},
 		{"advertisement", func(p *Profile) { p.Advertise = "::/0" }},
 		{"data-key", func(p *Profile) { p.DataKey = "0011" }},
+		{"masquerade-relay", func(p *Profile) { p.Mode, p.DryRun, p.Advertise, p.Masquerade = "relay", false, "172.24.1.0/24", true }},
+		{"masquerade-dry-run", func(p *Profile) {
+			p.Mode, p.DryRun, p.Advertise, p.Masquerade = "endpoint", true, "172.24.1.0/24", true
+		}},
+		{"masquerade-no-subnet", func(p *Profile) { p.Mode, p.DryRun, p.Advertise, p.Masquerade = "endpoint", false, "", true }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

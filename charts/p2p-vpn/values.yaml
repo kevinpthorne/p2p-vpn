@@ -26,6 +26,9 @@ relayMultiaddrs: "" # Can be a string or a list of strings
 tunIp: ""       # e.g., "10.200.0.1/24"
 extDns: ""      # e.g., "relay.example.org"
 advertise: ""   # e.g., "10.100.1.0/24"
+# Optional Linux gateway SNAT for LANs without return routes. Does not enable forwarding.
+# Keep false for source-preserving FRR/Cilium routing.
+masquerade: false
 
 # Secret configurations
 # You can define them here to let the chart generate a Kubernetes Secret,

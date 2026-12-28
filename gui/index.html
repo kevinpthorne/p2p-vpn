@@ -250,6 +250,15 @@
                                         <input type="text" id="p-advertise" autocomplete="off" placeholder="e.g. 10.100.1.0/24">
                                     </div>
 
+                                    <div class="form-group span-2" id="p-group-masquerade" hidden>
+                                        <label class="checkbox-container">
+                                            <input type="checkbox" id="p-masquerade">
+                                            <span class="checkmark"></span>
+                                            Masquerade Forwarded Traffic (Linux only)
+                                        </label>
+                                        <small class="help-text">For LANs without a return route. Rewrites source IPs; leave off for routed FRR/Cilium deployments. Requires IP forwarding and a real TUN. Changes apply on reconnect.</small>
+                                    </div>
+
                                     <div class="form-divider span-2">Security, Encryption & Identities</div>
 
                                     <div class="form-group span-2" id="p-group-datakey">

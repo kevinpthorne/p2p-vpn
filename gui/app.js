@@ -1019,6 +1019,8 @@ async function initProfiles() {
         const showAdvertise = !relay && advertiseToggle.checked;
         document.getElementById('p-group-advertise').hidden = !showAdvertise;
         document.getElementById('p-advertise').disabled = !showAdvertise;
+        document.getElementById('p-group-masquerade').hidden = !showAdvertise;
+        document.getElementById('p-masquerade').disabled = !showAdvertise || document.getElementById('p-dryrun').checked;
     }
     
     function editProfile(id) {
@@ -1050,10 +1052,11 @@ async function initProfiles() {
         document.getElementById('p-name').value = p.name;
         document.getElementById('p-mode').value = p.mode;
         document.getElementById('p-enable-advertise').checked = Boolean(p.advertise?.trim());
-        updateModeVisibility(p.mode);
+        document.getElementById('p-masquerade').checked = p.masquerade === true;
         document.getElementById('p-cluster').value = p.cluster_id;
         document.getElementById('p-port').value = p.port || '';
         document.getElementById('p-dryrun').checked = p.dry_run;
+        updateModeVisibility(p.mode);
         document.getElementById('p-tunip').value = p.tun_ip || '';
         document.getElementById('p-advertise').value = p.advertise || '';
         document.getElementById('p-datakey').value = p.data_key || '';
@@ -1108,6 +1111,9 @@ async function initProfiles() {
         document.querySelector('.peer-id-display').style.display = 'none';
     });
     document.getElementById('p-enable-advertise').addEventListener('change', () => {
+        updateModeVisibility(document.getElementById('p-mode').value);
+    });
+    document.getElementById('p-dryrun').addEventListener('change', () => {
         updateModeVisibility(document.getElementById('p-mode').value);
     });
     
@@ -1190,6 +1196,7 @@ async function initProfiles() {
             dry_run: document.getElementById('p-dryrun').checked,
             tun_ip: mode === 'relay' ? '' : document.getElementById('p-tunip').value.trim(),
             advertise: mode === 'relay' || !document.getElementById('p-enable-advertise').checked ? '' : document.getElementById('p-advertise').value.trim(),
+            masquerade: mode === 'endpoint' && document.getElementById('p-enable-advertise').checked && !document.getElementById('p-dryrun').checked && document.getElementById('p-masquerade').checked,
             data_key: mode === 'relay' ? '' : document.getElementById('p-datakey').value.trim(),
             identity_path: document.getElementById('p-identity').value.trim(),
             ca_key_path: document.getElementById('p-ca-key').value.trim(),
@@ -1243,6 +1250,7 @@ async function initProfiles() {
         document.getElementById('p-enable-advertise').checked = false;
         document.getElementById('identity-path-info').textContent = "Blank uses the server's private sandbox identity.";
         document.getElementById('p-dryrun').checked = false;
+        document.getElementById('p-masquerade').checked = false;
         
         document.querySelector('.peer-id-display').style.display = 'none';
         editorCard.style.display = 'block';
