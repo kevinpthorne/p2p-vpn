@@ -55,6 +55,15 @@ func TestFRRCiliumOverVPN(t *testing.T) {
 		return
 	}
 	l.t = t
+	if l.externalChart != "" {
+		if !t.Run("managed-network-restarts", func(t *testing.T) {
+			l.t = t
+			l.gatewayRestarts(l.clusters[0])
+		}) {
+			return
+		}
+		l.t = t
+	}
 	t.Run("withdraw-and-recover", func(t *testing.T) {
 		l.t = t
 		a, b := l.clusters[0], l.clusters[1]

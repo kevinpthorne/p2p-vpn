@@ -43,6 +43,7 @@ type lab struct {
 	ctx                                                                  context.Context
 	cancel                                                               context.CancelFunc
 	root, repo, id, network, image, relay, volume, kind, arch, artifacts string
+	externalChart                                                        string
 	env, secrets                                                         []string
 	clusters                                                             []*cluster
 	containers, networks                                                 []string
@@ -269,6 +270,17 @@ func (l *lab) poll(label string, timeout time.Duration, condition func() (bool, 
 
 func (l *lab) prerequisites() {
 	l.dockerPrerequisites()
+	if chart := os.Getenv("P2PVPN_TEST_GATEWAY_CHART"); chart != "" {
+		if !filepath.IsAbs(chart) {
+			chart = filepath.Join(l.repo, chart)
+		}
+		info, err := os.Stat(chart)
+		if err != nil || !info.IsDir() {
+			l.t.Fatalf("P2PVPN_TEST_GATEWAY_CHART must name a chart directory: %s (%v)", chart, err)
+		}
+		l.externalChart = chart
+		l.save("gateway-chart-path.txt", []byte(chart+"\n"))
+	}
 	for _, name := range []string{"kubectl", "helm"} {
 		if _, err := exec.LookPath(name); err != nil {
 			l.t.Fatalf("integration prerequisite %s: %v", name, err)
@@ -413,6 +425,7 @@ func (l *lab) collect(ctx context.Context) {
 			{"events", []string{"get", "events", "-A", "--sort-by=.lastTimestamp"}},
 			{"vpn", []string{"-n", namespace, "logs", "p2p-vpn-0", "-c", "p2p-vpn", "--tail=250"}},
 			{"frr", []string{"-n", namespace, "logs", "p2p-vpn-0", "-c", "frr", "--tail=250"}},
+			{"network", []string{"-n", namespace, "exec", "p2p-vpn-0", "-c", "frr", "--", "/bin/sh", "-ec", "ip -d link show; ip -o -4 address show; for file in /run/p2p-vpn-network/owner /run/p2p-vpn-network/tun-index /run/p2p-vpn-network/lo-index /run/p2p-vpn-network/vxlan-index; do printf '\\n%s: ' \"$file\"; cat \"$file\"; done"}},
 		} {
 			b, err := l.tryContext(ctx, 5*time.Second, nil, "kubectl", l.kubeargs(c, item.args...)...)
 			if err != nil {

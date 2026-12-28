@@ -301,6 +301,23 @@ containers and volumes are not pruned; shared dependency/image caches are retain
 Set `P2PVPN_TEST_ARTIFACTS` as above to retain sanitized logs, routes, probe results
 and packet-capture text, including failure diagnostics collected before teardown.
 
+To verify a separately checked-out gateway chart instead of the embedded fixture,
+set `P2PVPN_TEST_GATEWAY_CHART` to its `apps/p2p-vpn-bgp` directory (relative paths
+resolve from this repository root):
+
+```sh
+P2PVPN_TEST_GATEWAY_CHART="../libraryofalexandria/apps/p2p-vpn-bgp" \
+P2PVPN_TEST_ARTIFACTS="$PWD/.build/gateway-chart-evidence" \
+  go test -tags=integration ./integration/frrcilium \
+    -run '^TestFRRCiliumOverVPN$' -count=1 -timeout=30m -v
+```
+
+That chart must support the managed loopback/VXLAN values used by the test.
+The candidate creates its own local overlay; the harness does not create it on
+the chart's behalf. Additional checks restart only the VPN container, then replace
+the gateway Pod, requiring BGP and original-source HTTP/UDP to recover in both
+directions. The chart must not wait for a remote peer before local readiness.
+
 
 ---
 

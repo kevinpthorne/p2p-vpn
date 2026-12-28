@@ -71,14 +71,28 @@ func (l *lab) installGateway(c *cluster, relay string) {
 		"persistence": object{"enabled": false}, "networkPolicy": object{"enabled": false}, "metrics": object{"enabled": false, "serviceMonitor": object{"enabled": false}, "prometheusRule": object{"enabled": false}},
 		"nodeSelector": object{"kubernetes.io/hostname": c.node}, "tolerations": []object{{"operator": "Exists", "effect": "NoSchedule"}},
 	}
+	chart := filepath.Join(l.root, "testdata/chart")
+	if l.externalChart != "" {
+		chart = l.externalChart
+		values["network"] = object{"startupTimeoutSeconds": 90}
+		values["vxlan"] = object{"enabled": true, "interface": "pv-vxlan42", "id": 42, "port": 4789, "mtu": 1350, "address": c.inner + "/30", "remoteVirtualIPs": []string{remote.vip}}
+		values["bgp"].(object)["localAddresses"] = []string{c.loopback + "/32"}
+		delete(values["image"].(object), "command")
+		delete(values["frr"].(object), "waitForNetworkFile")
+		delete(values["frr"].(object), "networkWaitSeconds")
+		// Prerequisites belong to the lab-owned node, not the production chart.
+		l.run(20*time.Second, nil, "docker", "exec", "--privileged", c.node, "sysctl", "-w", "net.ipv4.ip_forward=1", "net.ipv4.conf.all.rp_filter=0", "net.ipv4.conf.default.rp_filter=0")
+	}
 	path := filepath.Join(l.root, c.side+"-gateway-values.json")
 	if err := os.WriteFile(path, mustJSON(l.t, values), 0600); err != nil {
 		l.t.Fatal(err)
 	}
-	// Do not --wait: FRR deliberately waits for network setup performed below.
-	l.run(time.Minute, nil, "helm", "upgrade", "--install", "p2p-vpn", filepath.Join(l.root, "testdata/chart"), "--namespace", namespace, "--kubeconfig", c.kubeconfig, "-f", path)
+	// The embedded fixture waits for the lab's network setup; a candidate chart
+	// must create its own loopback/VXLAN before its local-only readiness succeeds.
+	l.run(time.Minute, nil, "helm", "upgrade", "--install", "p2p-vpn", chart, "--namespace", namespace, "--kubeconfig", c.kubeconfig, "-f", path)
 	l.kube(c, "-n", namespace, "wait", "--for=jsonpath={.status.phase}=Running", "pod/p2p-vpn-0", "--timeout=90s")
-	script := fmt.Sprintf(`set -eu
+	if l.externalChart == "" {
+		script := fmt.Sprintf(`set -eu
 remaining=60
 until ip -4 address show dev tun0 2>/dev/null | grep -F 'inet %s/' >/dev/null; do
  [ "$remaining" -gt 0 ] || { echo 'VPN VIP not ready' >&2; exit 1; }
@@ -92,7 +106,8 @@ ip link set pv-vxlan42 mtu 1350 up
 sysctl -w net.ipv4.ip_forward=1 net.ipv4.conf.all.rp_filter=0 net.ipv4.conf.default.rp_filter=0 net.ipv4.conf.tun0.rp_filter=0 net.ipv4.conf.pv-vxlan42.rp_filter=0
 touch /run/p2p-proof/network-ready
 `, c.vip, c.loopback, c.vip, remote.vip, l.id, c.inner)
-	l.run(80*time.Second, []byte(script), "kubectl", l.kubeargs(c, "-n", namespace, "exec", "-i", "p2p-vpn-0", "-c", "p2p-vpn", "--", "/bin/sh", "-se")...)
+		l.run(80*time.Second, []byte(script), "kubectl", l.kubeargs(c, "-n", namespace, "exec", "-i", "p2p-vpn-0", "-c", "p2p-vpn", "--", "/bin/sh", "-se")...)
+	}
 	l.kube(c, "-n", namespace, "rollout", "status", "statefulset/p2p-vpn", "--timeout=90s")
 	labels := object{"p2p-proof/advertise": "node-podcidr"}
 	ad := resource("CiliumBGPAdvertisement", "proof-node-podcidr", object{"advertisements": []object{{"advertisementType": "PodCIDR"}}})
