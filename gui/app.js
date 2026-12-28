@@ -255,6 +255,7 @@ async function pollStatus(force = false) {
     
     // Update peers table & graph data
     updatePeersData(data);
+    updateNetworkWarnings(data.warnings);
     updateRouteControls();
 }
 
@@ -423,6 +424,24 @@ function canonicalIPv4CIDR(value) {
     return [24, 16, 8, 0].map(shift => (network >>> shift) & 255).join('.') + '/' + prefix;
 }
 
+function updateNetworkWarnings(warnings) {
+    const panel = document.getElementById('network-warnings');
+    const list = document.getElementById('network-warning-list');
+    const messages = (Array.isArray(warnings) ? warnings : [])
+        .filter(warning => warning && typeof warning.message === 'string')
+        .map(warning => warning.message);
+    const signature = JSON.stringify(messages);
+    if (panel.dataset.signature === signature) return;
+    panel.dataset.signature = signature;
+    list.replaceChildren();
+    messages.forEach(message => {
+        const item = document.createElement('li');
+        item.textContent = message;
+        list.appendChild(item);
+    });
+    panel.hidden = messages.length === 0;
+}
+
 // Connected Peers updates and Topology map data
 function updatePeersData(statusData) {
     const tbody = document.getElementById('peers-list');
@@ -458,9 +477,28 @@ function updatePeersData(statusData) {
         cell('').appendChild(role);
         cell(peer.virtual_ip || (isRelay ? 'Relay Node' : '-'), 'code-area');
         const state = document.createElement('span');
-        state.className = 'peer-status-active';
-        state.textContent = 'Active';
-        cell('').appendChild(state);
+        const statusCell = cell('', 'peer-connectivity');
+        const connectionType = peer.connection_type;
+        const holePunch = peer.hole_punch || {};
+        const failed = holePunch.state === 'failed' && connectionType !== 'direct';
+        state.className = failed ? 'peer-status-warning' : 'peer-status-active';
+        state.textContent = connectionType === 'direct' ? 'Direct'
+            : connectionType === 'relayed' ? 'Relayed'
+            : connectionType === 'disconnected' ? 'Disconnected' : 'Unknown';
+        if (connectionType !== 'direct' && connectionType !== 'relayed') state.className = 'peer-status-inactive';
+        statusCell.appendChild(state);
+        if (failed || (connectionType === 'relayed' && holePunch.state === 'attempting')) {
+            const detail = document.createElement('span');
+            detail.className = failed ? 'peer-status-warning peer-connection-detail' : 'peer-connection-detail';
+            detail.textContent = failed ? 'Hole punch failed' : 'Hole punching…';
+            statusCell.appendChild(detail);
+            if (failed && holePunch.error) {
+                const reason = document.createElement('span');
+                reason.className = 'peer-connection-detail';
+                reason.textContent = String(holePunch.error);
+                statusCell.appendChild(reason);
+            }
+        }
         cell(peer.latency_ms >= 0 ? `${peer.latency_ms} ms` : 'N/A', 'code-area');
         const routes = cell('', 'peer-routes');
         const advertised = Array.isArray(peer.advertised_subnets) ? peer.advertised_subnets : [];

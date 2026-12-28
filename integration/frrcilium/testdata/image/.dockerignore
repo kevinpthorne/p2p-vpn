@@ -1,0 +1,5 @@
+# The test builds in an owned temporary context. Only its freshly built binary
+# and this recipe may enter the image; credentials and lab artifacts never do.
+**
+!Dockerfile
+!p2p-vpn

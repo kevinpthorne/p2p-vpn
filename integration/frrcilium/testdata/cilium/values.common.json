@@ -1,0 +1,19 @@
+{
+  "operator": {"replicas": 1},
+  "ipam": {"mode": "cluster-pool", "operator": {"clusterPoolIPv4MaskSize": 24}},
+  "routingMode": "native",
+  "autoDirectNodeRoutes": true,
+  "ipv4NativeRoutingCIDR": "10.240.0.0/15",
+  "enableIPv4Masquerade": false,
+  "enableIPv6Masquerade": false,
+  "ipv4": {"enabled": true},
+  "ipv6": {"enabled": false},
+  "MTU": 1300,
+  "kubeProxyReplacement": false,
+  "bpf": {"hostLegacyRouting": true, "masquerade": false},
+  "bgpControlPlane": {"enabled": true, "statusReport": {"enabled": true}},
+  "hubble": {"enabled": true, "relay": {"enabled": false}, "ui": {"enabled": false}},
+  "envoy": {"enabled": false},
+  "prometheus": {"enabled": true, "serviceMonitor": {"enabled": false}},
+  "extraConfig": {"allow-localhost": "policy"}
+}

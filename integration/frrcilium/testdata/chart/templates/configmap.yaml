@@ -1,0 +1,74 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: p2p-vpn-frr-config
+data:
+  daemons: |
+    bgpd=yes
+    ospfd=no
+    ospf6d=no
+    ripd=no
+    ripngd=no
+    isisd=no
+    pimd=no
+    ldpd=no
+    nhrpd=no
+    eigrpd=no
+    babeld=no
+    sharpd=no
+    pbrd=no
+    bfdd=yes
+    fabricd=no
+    vrrpd=no
+    vtysh_enable=yes
+    frr_global_options="--log stdout --log-level info"
+    zebra_options="  -A 127.0.0.1 -s 90000000"
+    bgpd_options="   -A 127.0.0.1{{ range .Values.bgp.listenAddresses }} -l {{ . }}{{ end }}"
+
+  vtysh.conf: |
+    service integrated-vtysh-config
+
+  frr.conf: |
+    frr version 9.1
+    frr defaults traditional
+    hostname p2p-vpn-router
+    ! Daemon command-line logging targets stdout for container logs.
+    !
+    router bgp {{ .Values.bgp.localAS }}
+     bgp router-id {{ .Values.bgp.routerId }}
+     no bgp ebgp-requires-policy
+     {{- if .Values.bgp.allowMartianNextHop }}
+     bgp allow-martian-nexthop
+     {{- end }}
+     
+     ! Peer with local Cilium nodes
+     neighbor CILIUM peer-group
+     neighbor CILIUM remote-as {{ .Values.bgp.ciliumPeerAS }}
+     neighbor CILIUM passive
+     {{- range .Values.bgp.ciliumPeers }}
+     neighbor {{ . }} peer-group CILIUM
+     {{- end }}
+     ! If Cilium is in the same AS, FRR acts as a route reflector for it
+     {{- if eq (int .Values.bgp.localAS) (int .Values.bgp.ciliumPeerAS) }}
+     neighbor CILIUM route-reflector-client
+     {{- end }}
+     
+     ! Peer with remote gateways at explicitly configured reachable endpoints.
+     neighbor P2P_VPN peer-group
+     neighbor P2P_VPN remote-as external
+     neighbor P2P_VPN bfd
+     
+     {{- range .Values.bgp.vpnPeers }}
+     neighbor {{ . }} peer-group P2P_VPN
+     {{- end }}
+     
+     ! Optional explicit origination requires a matching reachable RIB prefix.
+     address-family ipv4 unicast
+      neighbor P2P_VPN next-hop-self
+      {{- range .Values.bgp.localCIDRs }}
+      network {{ . }}
+      {{- end }}
+     exit-address-family
+    !
+    line vty
+    !

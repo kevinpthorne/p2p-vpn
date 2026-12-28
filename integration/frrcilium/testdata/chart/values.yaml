@@ -1,0 +1,89 @@
+replicaCount: 1
+
+# Host networking lets FRR program the node FIB rather than an isolated pod FIB.
+hostNetwork: false
+
+image:
+  repository: ghcr.io/kevinpthorne/p2p-vpn
+  pullPolicy: IfNotPresent
+  tag: "latest"
+  command: []
+
+frr:
+  image:
+    repository: quay.io/frrouting/frr
+    pullPolicy: IfNotPresent
+    tag: "9.1.0"
+  # Optional bounded startup gate for an externally prepared lab network.
+  # This is a container command wait, never an init-container wait for the VPN.
+  waitForNetworkFile: ""
+  networkWaitSeconds: 90
+
+p2pVpn:
+  dataKeySecretName: "p2p-vpn"
+  dataKeySecretKey: "token"
+  generateDataKey: false
+  webUITlsSecretName: ""
+  address: "10.255.255.1/24"  # Override per cluster
+  p2pPort: 4001 # The internal container port for libp2p traffic
+  isBootstrapPeer: false # Set to true to expose the p2pPort via a LoadBalancer Service
+  # bootstrapPeers is an array of multiaddrs
+  bootstrapPeers: []
+  # VPN subnet advertisements are independent of FRR network origination.
+  advertise: []
+  logLevel: "debug"
+  cluster: "loa-vpn"
+  identitySecretName: "p2p-vpn-identity"
+  identitySecretKey: "identity.key"
+  configMapName: "p2p-vpn-config"
+  caConfigMapKey: "ca.pub"
+  sigConfigMapKey: "node.sig"
+  whitelistConfigMapKey: "whitelist.txt"
+
+bgp:
+  localAS: 65001 # Override with 65000 + clusterID
+  ciliumPeerAS: 65000 # The AS of your local Cilium nodes
+  routerId: "10.255.255.1" # Typically the p2p-vpn address without subnet mask
+  # Explicit node source addresses for the Cilium peer group.
+  ciliumPeers: []
+  # Bind only selected addresses when Cilium shares FRR's host namespace.
+  # A wildcard listener causes FRR to reject local node-IP neighbors as self.
+  listenAddresses: []
+  # Required when a host-network FRR accepts Cilium's node-local next hop.
+  allowMartianNextHop: false
+  
+  # localCIDRs are the local cluster's subnets (e.g. Pod and Service CIDRs) 
+  # to advertise to the remote p2p-vpn peers.
+  localCIDRs: [] 
+  
+  # vpnPeers are reachable remote BGP endpoints (VXLAN inner IPs in the lab).
+  vpnPeers: []
+
+persistence:
+  enabled: true
+  storageClass: ""
+  size: 100Mi
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+networkPolicy:
+  enabled: true
+  # extraEgress allows adding custom egress rules to the CiliumNetworkPolicy
+  # e.g., to allow access to specific databases or internal services like Keycloak, KeyDB, etc.
+  extraEgress: []
+
+metrics:
+  enabled: true
+  tls:
+    enabled: true
+    secretName: ""
+  image:
+    repository: ghcr.io/tynany/frr_exporter
+    pullPolicy: IfNotPresent
+    tag: "v1.12.0"
+  serviceMonitor:
+    enabled: true
+  prometheusRule:
+    enabled: true

@@ -259,6 +259,31 @@ body {
     position: relative;
 }
 
+.network-warnings {
+    margin-bottom: 20px;
+    padding: 16px 20px;
+    border: 1px solid var(--accent-yellow);
+    border-radius: 12px;
+    color: var(--accent-yellow);
+    background-color: rgba(245, 158, 11, 0.06);
+    overflow-wrap: anywhere;
+}
+
+.network-warnings h3 {
+    font-size: 15px;
+    margin-bottom: 8px;
+}
+
+.network-warnings ul {
+    padding-left: 20px;
+    line-height: 1.5;
+    font-size: 13px;
+}
+
+.network-warnings li + li {
+    margin-top: 8px;
+}
+
 .tab-view {
     display: none;
     animation: fadeIn 0.3s ease-out forwards;
@@ -581,6 +606,27 @@ tr:last-child td {
     border-radius: 50%;
     background-color: var(--accent-green);
     display: inline-block;
+}
+
+.peer-status-warning {
+    color: var(--accent-yellow);
+    font-weight: 600;
+}
+
+.peer-status-inactive {
+    color: var(--text-muted);
+}
+
+.peer-connectivity {
+    min-width: 160px;
+}
+
+.peer-connection-detail {
+    display: block;
+    margin-top: 4px;
+    font-size: 12px;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
 }
 
 /* Profiles View styles */

@@ -1,0 +1,6 @@
+apiVersion: v2
+name: p2p-vpn-bgp
+description: A Helm chart for p2p-vpn gateway with FRR sidecar for BGP peering
+type: application
+version: 0.1.0
+appVersion: "latest"

@@ -59,6 +59,19 @@ cannot be exported because this schema cannot carry their policy.
 persisting; failure restores the previous policy and returns an error.
 `/api/status` reports advertised and successfully accepted peer routes.
 
+Linux subnet gateways log a warning when IPv4 forwarding is disabled or cannot
+be checked in the VPN process's network namespace. The dashboard displays these
+live local warnings from `/api/status.warnings`; enabling forwarding clears the
+warning without reconnecting. VIP-only clients, dry runs, custom packet adapters,
+and unsupported platforms do not receive a fabricated forwarding failure.
+
+Peer status separates live `connection_type` (`direct`, `relayed`, `disconnected`)
+from observed `hole_punch` state (`not_attempted`, `attempting`, `succeeded`,
+`failed`). A failed hole punch can retain a working relay connection. These are
+VPN transport diagnostics, not VXLAN/FRR/Cilium health checks; see the
+[subnet routing guide](docs/subnet_routing.md#vxlan-frr-and-cilium-deployments).
+
+
 Library callers use instance-owned `Server.Handler`; `Server.Start` binds
 synchronously and serves asynchronously. `ConnectProfile(ctx, id)` and
 `StartNode(ctx, profile, config)` take a VPN-session context, not a short-lived
@@ -223,6 +236,46 @@ When building via Nix, tests are automatically run inside the Nix build sandbox:
 ```bash
 nix build .#p2p-vpn
 ```
+
+### FRR/BGP between two Cilium clusters
+
+Run the opt-in, real-network Go integration test from the repository root:
+
+```sh
+P2PVPN_TEST_ARTIFACTS="$PWD/.build/frr-cilium-evidence" \
+  go test -tags=integration ./integration/frrcilium \
+    -run '^TestFRRCiliumOverVPN$' -count=1 -timeout=30m -v
+```
+
+Prerequisites: Go, Docker with a Linux engine, Helm, kubectl, internet access for
+pinned dependencies/images, and capacity for two kind control planes with
+Cilium and FRR. The test installs kind v0.30.0 into its temporary directory,
+builds the current VPN source, and uses Kubernetes v1.33.4, Cilium 1.18.3 and
+FRR 9.1.0. It is excluded from ordinary `go test ./...`.
+
+The fixture derives from
+[`libraryofalexandria/apps/p2p-vpn-bgp`](https://github.com/kevinpthorne/libraryofalexandria/tree/10ffe0ffd7b27464a05f68d219de7f5103878a68/apps/p2p-vpn-bgp).
+It uses host-networked VPN/FRR gateway Pods so FRR programs each node's FIB;
+ordinary workload Pods remain on Cilium. VXLAN VNI 42 runs over VPN virtual IPs.
+VPN subnet advertisements stay empty, preventing them from bypassing BGP.
+The co-located Cilium/FRR speakers use restricted loopback/VXLAN BGP listeners
+and lab-only local-next-hop acceptance, not a production BGP security default.
+
+Assertions cover Cilium-originated `/24` routes, local and cross-gateway BGP
+sessions, remote kernel next hops, bidirectional HTTP/UDP with original source
+IPs, DF/MTU boundaries, actual Cilium policy drops, and workload packets captured
+inside VXLAN on the VPN TUN. Withdrawing BGP must break workload connectivity
+while VPN VIP pings still work; restoring BGP must recover traffic.
+This proves routed Pod connectivity, not ClusterMesh identity/service federation,
+cross-cluster Service VIPs, WAN performance, or a non-host-network gateway design.
+
+Go owns setup, bounded commands, deadline reserve, `t.Cleanup`, and checks that
+owned Docker resources are gone. Kubeconfigs, credentials, Helm/Kubernetes caches,
+and kind tooling are isolated in the test directory. Existing clusters, contexts,
+containers and volumes are not pruned; shared dependency/image caches are retained.
+Set `P2PVPN_TEST_ARTIFACTS` as above to retain sanitized logs, routes, probe results
+and packet-capture text, including failure diagnostics collected before teardown.
+
 
 ---
 

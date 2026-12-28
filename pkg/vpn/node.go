@@ -37,6 +37,7 @@ type Node struct {
 	workerMu     sync.Mutex
 	stopping     bool
 	workers      sync.WaitGroup
+	holePunch    holePunchTracker
 }
 
 func NewNode(cfg NodeConfig) *Node {
@@ -118,6 +119,9 @@ func (d *Node) Start(parentCtx context.Context) (startErr error) {
 	if d.Config.Mode == "endpoint" && len(advertisedSubnets) == 0 {
 		log.Println("Client Endpoint Mode: advertising mesh Virtual IP only (no subnet routes advertised)")
 	}
+	for _, warning := range d.GatewayWarnings() {
+		log.Printf("WARNING: %s: %s", warning.Code, warning.Message)
+	}
 
 	// 7. Allowed Peers
 	var allowedPeers []peer.ID
@@ -185,10 +189,12 @@ func (d *Node) Start(parentCtx context.Context) (startErr error) {
 		d.Config.AutoRelayMinCandidates,
 		d.Config.ExtDNS,
 		networkOptions,
+		&d.holePunch,
 	)
 	if err != nil {
 		return fmt.Errorf("failed to initialize libp2p host: %v", err)
 	}
+	d.holePunch.attachNetwork(d.Host.Network())
 
 	if d.Config.Mode != "ca-sign" && d.Config.Mode != "ca-verify" {
 		log.Printf("🌍 Ready! Connected to %d peers. Local Peer ID: %s", len(d.Host.Network().Peers()), d.Host.ID().String())
@@ -453,6 +459,7 @@ func (d *Node) Stop() error {
 		d.workerMu.Lock()
 		d.stopping = true
 		d.workerMu.Unlock()
+		d.holePunch.stop()
 		if d.cancel != nil {
 			d.cancel()
 		}

@@ -158,7 +158,7 @@ func TestProtectedHostRejectsPartialListenerProtectionFailure(t *testing.T) {
 	}}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	h, d, err := MakeHost(ctx, "relay", key, nil, 0, "protection-failure", nil, 0, 0, 0, 0, 0, 0, "", options)
+	h, d, err := MakeHost(ctx, "relay", key, nil, 0, "protection-failure", nil, 0, 0, 0, 0, 0, 0, "", options, nil)
 	if h != nil {
 		defer h.Close()
 	}
@@ -310,7 +310,7 @@ func TestMakeHostProtectedLoopbackListeners(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	server, d, err := MakeHost(ctx, "relay", key, nil, 0, "protected-loopback", nil, 0, 0, 0, 0, 0, 0, "", options)
+	server, d, err := MakeHost(ctx, "relay", key, nil, 0, "protected-loopback", nil, 0, 0, 0, 0, 0, 0, "", options, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

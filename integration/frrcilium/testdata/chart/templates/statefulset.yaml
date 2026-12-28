@@ -1,0 +1,265 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: p2p-vpn
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      app: p2p-vpn
+  serviceName: "p2p-vpn"
+  template:
+    metadata:
+      labels:
+        app: p2p-vpn
+    spec:
+      hostNetwork: {{ .Values.hostNetwork }}
+      {{- if .Values.hostNetwork }}
+      dnsPolicy: ClusterFirstWithHostNet
+      {{- end }}
+      initContainers:
+        - name: frr-config-copy
+          image: "{{ .Values.frr.image.repository }}:{{ .Values.frr.image.tag }}"
+          imagePullPolicy: {{ .Values.frr.image.pullPolicy }}
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              cp /config-source/daemons /config-source/frr.conf /config-source/vtysh.conf /etc/frr/
+              chown -R frr:frr /etc/frr /var/run/frr
+              chmod 0750 /etc/frr /var/run/frr
+              chmod 0640 /etc/frr/daemons /etc/frr/frr.conf /etc/frr/vtysh.conf
+          volumeMounts:
+            - name: frr-config-source
+              mountPath: /config-source
+              readOnly: true
+            - name: frr-config
+              mountPath: /etc/frr
+            - name: frr-sockets
+              mountPath: /var/run/frr
+      containers:
+        - name: p2p-vpn
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- with .Values.image.command }}
+          command: {{ toJson . }}
+          {{- end }}
+          args:
+            - "-port={{ .Values.p2pVpn.p2pPort }}"
+            - "-data-dir=/var/lib/p2p-vpn"
+            - "-no-browser"
+          securityContext:
+            privileged: true
+          env:
+            - name: P2P_VPN_MODE
+              value: "endpoint"
+            - name: P2P_VPN_PORT
+              value: {{ .Values.p2pVpn.p2pPort | quote }}
+            - name: P2P_VPN_CLUSTER
+              value: {{ .Values.p2pVpn.cluster | quote }}
+            - name: P2P_VPN_TUN_IP
+              value: {{ .Values.p2pVpn.address | quote }}
+            {{- if .Values.p2pVpn.bootstrapPeers }}
+            - name: P2P_VPN_RELAYS
+              value: {{ join "," .Values.p2pVpn.bootstrapPeers | quote }}
+            {{- end }}
+            - name: P2P_VPN_ADVERTISE
+              value: {{ join "," .Values.p2pVpn.advertise | quote }}
+            - name: P2P_VPN_DATAKEY
+              value: "/etc/p2p-vpn/data/{{ .Values.p2pVpn.dataKeySecretKey | default "token" }}"
+            {{- if .Values.p2pVpn.identitySecretName }}
+            - name: P2P_VPN_IDENTITY
+              value: "/etc/p2p-vpn/identity/{{ .Values.p2pVpn.identitySecretKey | default "identity.key" }}"
+            {{- else }}
+            - name: P2P_VPN_IDENTITY
+              value: "/var/lib/p2p-vpn/identity.key"
+            {{- end }}
+            {{- if .Values.p2pVpn.configMapName }}
+            {{- if .Values.p2pVpn.caConfigMapKey }}
+            - name: P2P_VPN_CA_KEY
+              value: "/etc/p2p-vpn/config/{{ .Values.p2pVpn.caConfigMapKey }}"
+            {{- end }}
+            {{- if .Values.p2pVpn.sigConfigMapKey }}
+            - name: P2P_VPN_NODE_SIG
+              value: "/etc/p2p-vpn/config/{{ .Values.p2pVpn.sigConfigMapKey }}"
+            {{- end }}
+            {{- if .Values.p2pVpn.whitelistConfigMapKey }}
+            - name: P2P_VPN_ALLOWED_PEERS
+              value: "/etc/p2p-vpn/config/{{ .Values.p2pVpn.whitelistConfigMapKey }}"
+            {{- end }}
+            {{- end }}
+            {{- if .Values.p2pVpn.webUITlsSecretName }}
+            - name: P2P_VPN_GUI_CERT
+              value: "/certs/webui/tls.crt"
+            - name: P2P_VPN_GUI_KEY
+              value: "/certs/webui/tls.key"
+            {{- end }}
+          ports:
+            - name: gui
+              containerPort: 4040
+              protocol: TCP
+            - name: p2p-tcp
+              containerPort: {{ .Values.p2pVpn.p2pPort }}
+              protocol: TCP
+            - name: p2p-udp
+              containerPort: {{ .Values.p2pVpn.p2pPort }}
+              protocol: UDP
+          volumeMounts:
+            - name: data-volume
+              mountPath: /etc/p2p-vpn/data
+              readOnly: true
+            {{- if .Values.p2pVpn.identitySecretName }}
+            - name: identity-volume
+              mountPath: /etc/p2p-vpn/identity
+              readOnly: true
+            {{- end }}
+            - name: p2p-vpn-data
+              mountPath: /var/lib/p2p-vpn
+            {{- if .Values.frr.waitForNetworkFile }}
+            - name: network-ready
+              mountPath: /run/p2p-proof
+            {{- end }}
+            {{- if .Values.p2pVpn.configMapName }}
+            - name: config-volume
+              mountPath: /etc/p2p-vpn/config
+              readOnly: true
+            {{- end }}
+            {{- if .Values.p2pVpn.webUITlsSecretName }}
+            - name: webui-tls
+              mountPath: /certs/webui
+              readOnly: true
+            {{- end }}
+            - name: tun
+              mountPath: /dev/net/tun
+
+        - name: frr
+          image: "{{ .Values.frr.image.repository }}:{{ .Values.frr.image.tag }}"
+          imagePullPolicy: {{ .Values.frr.image.pullPolicy }}
+          securityContext:
+            capabilities:
+              add: ["NET_ADMIN", "NET_RAW", "SYS_ADMIN"]
+          {{- if .Values.frr.waitForNetworkFile }}
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              remaining={{ .Values.frr.networkWaitSeconds }}
+              until [ -f {{ .Values.frr.waitForNetworkFile | quote }} ]; do
+                if [ "$remaining" -le 0 ]; then
+                  echo "Timed out waiting for externally prepared lab network" >&2
+                  exit 1
+                fi
+                remaining=$((remaining - 1))
+                sleep 1
+              done
+              exec /sbin/tini -- /usr/lib/frr/docker-start
+          {{- end }}
+          volumeMounts:
+            - name: frr-config
+              mountPath: /etc/frr
+            - name: frr-sockets
+              mountPath: /var/run/frr
+            {{- if .Values.frr.waitForNetworkFile }}
+            - name: network-ready
+              mountPath: /run/p2p-proof
+            {{- end }}
+        {{- if eq (include "p2p-vpn-bgp.metricsEnabled" .) "true" }}
+        - name: frr-exporter
+          image: "{{ .Values.metrics.image.repository }}:{{ .Values.metrics.image.tag }}"
+          imagePullPolicy: {{ .Values.metrics.image.pullPolicy }}
+          {{- if .Values.metrics.tls.enabled }}
+          args:
+            - "--web.config.file=/etc/frr-exporter/web-config.yml"
+          {{- end }}
+          ports:
+            - name: metrics
+              containerPort: 9342
+              protocol: TCP
+          volumeMounts:
+            - name: frr-sockets
+              mountPath: /var/run/frr
+              readOnly: true
+            {{- if .Values.metrics.tls.enabled }}
+            - name: metrics-tls
+              mountPath: /certs/metrics
+              readOnly: true
+            - name: metrics-web-config
+              mountPath: /etc/frr-exporter
+              readOnly: true
+            {{- end }}
+        {{- end }}
+      volumes:
+        - name: frr-sockets
+          emptyDir: {}
+        {{- if .Values.frr.waitForNetworkFile }}
+        - name: network-ready
+          emptyDir: {}
+        {{- end }}
+        {{- if and (eq (include "p2p-vpn-bgp.metricsEnabled" .) "true") .Values.metrics.tls.enabled }}
+        - name: metrics-tls
+          secret:
+            secretName: {{ .Values.metrics.tls.secretName }}
+        - name: metrics-web-config
+          configMap:
+            name: p2p-vpn-bgp-exporter-web-config
+        {{- end }}
+        - name: frr-config
+          emptyDir: {}
+        - name: frr-config-source
+          configMap:
+            name: p2p-vpn-frr-config
+        - name: tun
+          hostPath:
+            path: /dev/net/tun
+        - name: data-volume
+          secret:
+            secretName: {{ .Values.p2pVpn.dataKeySecretName }}
+            items:
+              - key: {{ .Values.p2pVpn.dataKeySecretKey }}
+                path: {{ .Values.p2pVpn.dataKeySecretKey | default "token" }}
+        {{- if .Values.p2pVpn.identitySecretName }}
+        - name: identity-volume
+          secret:
+            secretName: {{ .Values.p2pVpn.identitySecretName }}
+            items:
+              - key: {{ .Values.p2pVpn.identitySecretKey | default "identity.key" }}
+                path: {{ .Values.p2pVpn.identitySecretKey | default "identity.key" }}
+        {{- end }}
+        {{- if or .Values.p2pVpn.identitySecretName (not .Values.persistence.enabled) }}
+        - name: p2p-vpn-data
+          emptyDir: {}
+        {{- end }}
+        {{- if .Values.p2pVpn.configMapName }}
+        - name: config-volume
+          configMap:
+            name: {{ .Values.p2pVpn.configMapName }}
+        {{- end }}
+        {{- if .Values.p2pVpn.webUITlsSecretName }}
+        - name: webui-tls
+          secret:
+            secretName: {{ .Values.p2pVpn.webUITlsSecretName }}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+
+  {{- if and (not .Values.p2pVpn.identitySecretName) .Values.persistence.enabled }}
+  volumeClaimTemplates:
+    - metadata:
+        name: p2p-vpn-data
+      spec:
+        accessModes: [ "ReadWriteOnce" ]
+        {{- if .Values.persistence.storageClass }}
+        storageClassName: "{{ .Values.persistence.storageClass }}"
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.persistence.size }}
+  {{- end }}

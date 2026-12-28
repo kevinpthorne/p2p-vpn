@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"sort"
 	"time"
+
+	"github.com/kevinpthorne/p2p-vpn/pkg/vpn"
 )
 
 // Status is shared by HTTP and native callers. It does not acquire transitionMu:
@@ -46,6 +48,10 @@ func (s *Server) localStatus() (map[string]interface{}, error) {
 	}
 	endpoints := make([]map[string]interface{}, 0)
 	relays := make([]map[string]interface{}, 0)
+	warnings := make([]vpn.GatewayWarning, 0)
+	if connected {
+		warnings = node.GatewayWarnings()
+	}
 	if connected && node.RoutingTable != nil {
 		node.RoutingTable.Mu.RLock()
 		for pid, info := range node.RoutingTable.PeerInfo {
@@ -56,11 +62,14 @@ func (s *Server) localStatus() (map[string]interface{}, error) {
 					latency = int(measured.Milliseconds())
 				}
 			}
+			connectivity := node.PeerConnectivity(pid)
 			entry := map[string]interface{}{
 				"peer_id": pid.String(), "virtual_ip": info.VirtualIP,
 				"latency_ms":         latency,
 				"advertised_subnets": append([]string{}, info.Subnets...),
 				"accepted_subnets":   append([]string{}, info.AcceptedSubnets...),
+				"connection_type":    connectivity.ConnectionType,
+				"hole_punch":         connectivity.HolePunch,
 			}
 			if info.VirtualIP != "" {
 				entry["role"] = "endpoint"
@@ -93,6 +102,7 @@ func (s *Server) localStatus() (map[string]interface{}, error) {
 		"up_speed_bps": upSpeed, "endpoints": endpoints, "relays": relays,
 		"accept_exit_node": profile.AcceptExitNode, "ignored_subnets": append([]string{}, profile.IgnoredSubnets...),
 		"session_id": session, "profile_revision": revision,
+		"warnings": warnings,
 	}, nil
 }
 

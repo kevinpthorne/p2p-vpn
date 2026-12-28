@@ -15,10 +15,11 @@ import (
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/libp2p/go-libp2p/p2p/host/autorelay"
 	"github.com/libp2p/go-libp2p/p2p/protocol/circuitv2/relay"
+	"github.com/libp2p/go-libp2p/p2p/protocol/holepunch"
 	"github.com/multiformats/go-multiaddr"
 )
 
-func MakeHost(ctx context.Context, mode string, privKey crypto.PrivKey, relayAddrs []string, port int, clusterID string, allowedPeers []peer.ID, relayMaxReservations, relayMaxReservationsPerIP, relayMaxReservationsPerASN, autorelayBackoff, autorelayBootDelay, autorelayMinCandidates int, extDNS string, networkOptions *HostNetworkOptions) (host.Host, *dht.IpfsDHT, error) {
+func MakeHost(ctx context.Context, mode string, privKey crypto.PrivKey, relayAddrs []string, port int, clusterID string, allowedPeers []peer.ID, relayMaxReservations, relayMaxReservationsPerIP, relayMaxReservationsPerASN, autorelayBackoff, autorelayBootDelay, autorelayMinCandidates int, extDNS string, networkOptions *HostNetworkOptions, holePunchTracer holepunch.EventTracer) (host.Host, *dht.IpfsDHT, error) {
 	listenIP := "0.0.0.0"
 	if networkOptions != nil && networkOptions.ListenIP != "" {
 		listenIP = networkOptions.ListenIP
@@ -104,6 +105,10 @@ func MakeHost(ctx context.Context, mode string, privKey crypto.PrivKey, relayAdd
 		if autorelayMinCandidates <= 0 {
 			autorelayMinCandidates = 4
 		}
+		var holePunchOptions []holepunch.Option
+		if holePunchTracer != nil {
+			holePunchOptions = append(holePunchOptions, holepunch.WithTracer(holePunchTracer))
+		}
 		opts = append(opts,
 			libp2p.ForceReachabilityPrivate(),
 			libp2p.EnableAutoRelayWithStaticRelays(bootstrapPeers,
@@ -111,7 +116,7 @@ func MakeHost(ctx context.Context, mode string, privKey crypto.PrivKey, relayAdd
 				autorelay.WithBootDelay(time.Duration(autorelayBootDelay)*time.Second),
 				autorelay.WithMinCandidates(autorelayMinCandidates),
 				autorelay.WithMinInterval(10*time.Second)),
-			libp2p.EnableHolePunching(),
+			libp2p.EnableHolePunching(holePunchOptions...),
 		)
 	}
 

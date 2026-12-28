@@ -1,0 +1,32 @@
+{
+  "repository": "https://github.com/kevinpthorne/libraryofalexandria",
+  "commit": "10ffe0ffd7b27464a05f68d219de7f5103878a68",
+  "path": "apps/p2p-vpn-bgp",
+  "sourceURL": "https://github.com/kevinpthorne/libraryofalexandria/tree/10ffe0ffd7b27464a05f68d219de7f5103878a68/apps/p2p-vpn-bgp",
+  "sha256Scope": "Unmodified upstream files at the pinned commit, before the adaptations below.",
+  "adaptations": {
+    "values.yaml": "Separate VPN advertisements from BGP origination; optional host networking, explicit Cilium peers and listener addresses, martian next-hop acceptance, bounded network readiness gate, and pinned FRR image.",
+    "templates/configmap.yaml": "FRR 9.1 configuration with stdout logging, explicit passive local Cilium peers and listener bindings, optional local-next-hop acceptance, and next-hop-self across gateway peers.",
+    "templates/statefulset.yaml": "Writable FRR config and socket volumes, bounded post-VPN readiness gate, optional host networking, configurable VPN command, explicit VPN port and private data directory, and independent VPN advertisements."
+  },
+  "versions": {
+    "frr": "quay.io/frrouting/frr:9.1.0",
+    "cilium": "1.18.3",
+    "kind": "v0.30.0",
+    "kubernetes": "v1.33.4",
+    "workloadBase": "alpine:3.22"
+  },
+  "sha256": {
+    "Chart.yaml": "ab195b094b2007c68a34f84b3194eee62d3626aa62797ef52fe1036921b09529",
+    "values.yaml": "904f965d621729bfa6bfb1c67f40d40a2722018b0e30b27863ee0c5e6f7beee9",
+    "templates/token-gen.yaml": "33c515eba1432eb162f1e6d237a7408a90220dc83b7afbb6f366b485d0219093",
+    "templates/servicemonitor.yaml": "4839596538ef7025bce900b58fe5c0beb47497338297e114e891457a10062edf",
+    "templates/exporter-web-config.yaml": "23b588858a22e7895b9c8310c1aab1fc6a41bb289ae7c06d3b79d2fe631151dc",
+    "templates/prometheusrule.yaml": "7ad950d4490554a07ce348a7a2ad72ccc26bfe9cc5a25dfe96408e3d9c6ec015",
+    "templates/service.yaml": "ec80ed43afe4f7cbaa9999a24ce8aec7c79167dcd98f2437f2a2251f866f093f",
+    "templates/configmap.yaml": "90e00e5528fd66e38415c2687eb3ee3d3c51a4a2f8123547603a60b3bb131332",
+    "templates/_helpers.tpl": "f14249289d9500abedd4e10e32d9f91baf4ab6b19ba0e7697f49ab54318d3635",
+    "templates/statefulset.yaml": "9579763e783b8bc8a8b4ad4c15fba07ecbbbb796d34439782670ee8742fddcc6",
+    "templates/networkpolicy.yaml": "bbe468875a48a8c3d557b302f2467f3cd9aded970d5305e2b71fb6a148f82c08"
+  }
+}
