@@ -202,7 +202,7 @@ func (rt *RoutingTable) UnregisterPeer(pid peer.ID, tun TunInterface) error {
 	rt.reconcileMu.Unlock()
 	// Closing a stream can invoke network callbacks, so neither lock is held.
 	if stream != nil {
-		err = errors.Join(err, stream.Close())
+		err = errors.Join(err, stream.Reset())
 	}
 	rt.CleanQueue(pid)
 	rt.notifyRoutesChanged()
@@ -403,10 +403,16 @@ func (rt *RoutingTable) GetStream(pid peer.ID) (network.Stream, bool) {
 	return s, ok
 }
 
-func (rt *RoutingTable) SetStream(pid peer.ID, s network.Stream) {
+func (rt *RoutingTable) SetStream(pid peer.ID, s network.Stream) bool {
 	rt.Mu.Lock()
-	defer rt.Mu.Unlock()
+	if rt.streamsClosed {
+		rt.Mu.Unlock()
+		_ = s.Reset()
+		return false
+	}
 	rt.activeStreams[pid] = s
+	rt.Mu.Unlock()
+	return true
 }
 
 func (rt *RoutingTable) ClearStream(pid peer.ID) {
@@ -477,20 +483,26 @@ func (rt *RoutingTable) peerWorkerLoop(ctx context.Context, pid peer.ID, q chan 
 			s, ok := rt.GetStream(pid)
 			if !ok {
 				// Open a new outbound stream
-				transientCtx := network.WithAllowLimitedConn(ctx, "vpn-tunnel")
+				openCtx, cancel := context.WithTimeout(ctx, tunnelWriteTimeout)
+				transientCtx := network.WithAllowLimitedConn(openCtx, "vpn-tunnel")
 				var err error
 				s, err = h.NewStream(transientCtx, pid, TunnelProtocol)
+				cancel()
 				if err != nil {
 					log.Printf("⚠️ Failed to open outgoing stream to %s: %v", pid, err)
 					// Drop packet and sleep briefly to avoid spinning
 					time.Sleep(100 * time.Millisecond)
 					continue
 				}
-				rt.SetStream(pid, s)
+				if !rt.SetStream(pid, s) {
+					return
+				}
 
 				// Start reader loop on this outbound stream
 				stream := s
 				rt.startWorker(func() {
+					release := cancelStreamOnDone(ctx, stream)
+					defer release()
 					defer stream.Close()
 					defer rt.ClearStreamIfMatches(pid, stream)
 					log.Printf("📥 Reader loop started on outbound tunnel stream to %s", pid)
@@ -509,7 +521,7 @@ func (rt *RoutingTable) peerWorkerLoop(ctx context.Context, pid peer.ID, q chan 
 
 			mu := rt.GetStreamMutex(pid)
 			mu.Lock()
-			err := writeFrame(s, pkt, dataKey, txBytes)
+			err := writeTunnelFrame(s, pkt, dataKey, txBytes)
 			mu.Unlock()
 			if err != nil {
 				log.Printf("⚠️ Failed to write packet frame to peer %s: %v", pid, err)
@@ -546,6 +558,7 @@ type RoutingTable struct {
 	PeerInfo      map[peer.ID]*PeerRoutes
 	ipToPeer      map[netip.Addr]peer.ID
 	activeStreams map[peer.ID]network.Stream
+	streamsClosed bool
 	streamMutexes map[peer.ID]*sync.Mutex
 	queues        map[peer.ID]chan []byte
 	queuesMu      sync.RWMutex
@@ -587,12 +600,13 @@ func (rt *RoutingTable) Close() error {
 	}
 	rt.queuesMu.Unlock()
 	rt.Mu.Lock()
+	rt.streamsClosed = true
 	streams := rt.activeStreams
 	rt.activeStreams = make(map[peer.ID]network.Stream)
 	rt.Mu.Unlock()
 	var err error
 	for _, s := range streams {
-		err = errors.Join(err, s.Close())
+		err = errors.Join(err, s.Reset())
 	}
 	return err
 }
